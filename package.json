@@ -1,0 +1,10 @@
+{
+  "name": "tap-tempo-v2",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Tap Tempo v2 — measure tempo by tapping and track drift against a reference. Static web app, zero dependencies.",
+  "type": "module",
+  "scripts": {
+    "test": "node tests/tempo.test.js"
+  }
+}

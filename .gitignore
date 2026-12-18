@@ -1,0 +1,6 @@
+# Reference copy of the old v1 app (analysis only — also contains its own .git repo)
+/old-reference/
+
+# OS / editor junk
+.DS_Store
+Thumbs.db

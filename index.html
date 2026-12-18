@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!-- viewport-fit=cover: we pad with env(safe-area-inset-*) so the iPhone
+       notch/home-indicator never cover the tap zone or buttons. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="Measure a song's tempo by tapping, then re-tap later to check how much you drifted." />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Tap Tempo</title>
+  <!-- Installable web app: launched from the home screen it starts
+       chromeless — the only way to get REAL fullscreen on iOS (README
+       explains). start_url/scope are relative on purpose: GitHub Pages
+       serves the app from /repo/. -->
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%232ea043'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Header: deliberately OUTSIDE the tap zone so pressing Reset can
+       never register as a tap. -->
+  <header class="app-header">
+    <button id="reset-button" class="btn" type="button">Reset all</button>
+    <button id="immersive-toggle" class="btn btn-icon" type="button"
+            aria-label="Toggle full-screen mode" title="Full screen">⛶</button>
+    <span class="app-title" aria-hidden="true">Tap&nbsp;Tempo</span>
+    <button id="settings-button" class="btn" type="button" aria-haspopup="dialog">⚙ Settings</button>
+  </header>
+
+  <!-- Floating exit control: visible ONLY while immersed (manually via the
+       ⛶ header button, or automatically when a phone is turned landscape).
+       Fixed position, so it stays reachable when header/history are hidden. -->
+  <button id="immersive-exit" class="btn immersive-exit" type="button"
+          aria-label="Exit full-screen mode">⛶ Exit</button>
+
+  <!-- The tap zone is the app: huge on purpose, for fingers on stage and
+       for pedal users who tap without looking. Click / touch / pen all
+       arrive as one pointerdown; the Right Arrow pedal key works too. -->
+  <main id="tap-zone" aria-label="Tap area: tap by clicking or touching here, or press the right arrow key">
+    <div id="status" class="status">Tap to start</div>
+    <div id="reference" class="reference"></div>
+    <div id="arrow" class="arrow" hidden></div>
+    <div id="bpm" class="bpm">—</div>
+    <div id="deviation" class="deviation">Tap here or press → (right pedal)</div>
+  </main>
+
+  <!-- History: list of every series plus the canvas graph. Series live in
+       memory only (intentionally) — settings are the persisted state. -->
+  <section id="history" aria-label="Measured series">
+    <div class="history-bar">
+      <span class="history-title">History</span>
+      <button id="graph-expand" class="btn btn-small" type="button" aria-haspopup="dialog">⤢ Enlarge</button>
+    </div>
+    <ol id="series-list" class="series-list"></ol>
+    <canvas id="graph" class="graph" height="170" tabindex="0" role="button"
+            aria-label="BPM per series with reference line and tolerance bands. Tap or press Enter to enlarge."></canvas>
+  </section>
+
+  <!-- Enlarged graph. A modal <dialog>, not the Fullscreen API: iPhone
+       Safari has no element fullscreen, and a dialog gives backdrop +
+       Escape handling everywhere. Focus is held on the dialog element (not
+       the ✕ button) so the pedal's Right/Left arrows KEEP tapping and
+       resetting while the graph is open — and the graph keeps updating. -->
+  <dialog id="graph-dialog" class="graph-dialog" tabindex="-1" aria-label="Enlarged graph of BPM per series">
+    <button id="graph-close" class="btn graph-close" type="button">✕ Close</button>
+    <canvas id="graph-large" class="graph-large"
+            aria-label="Enlarged BPM graph with reference line and tolerance bands"></canvas>
+    <p class="graph-hint">→ tap &nbsp;·&nbsp; ← reset &nbsp;·&nbsp; ✕ or Esc closes</p>
+  </dialog>
+
+  <!-- Settings is a modal <dialog>: Safari 15.4+ baseline. While open it
+       OWNS the keyboard (arrows adjust its number inputs and must NOT tap
+       or reset — guarded in main.js by settingsDialog.open). -->
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <h2 id="settings-title">Settings</h2>
+      <label for="setting-green">Green when within ± (BPM)
+        <input id="setting-green" type="number" inputmode="numeric" min="1" max="30" step="1" required />
+      </label>
+      <label for="setting-yellow">Yellow when within ± (BPM)
+        <input id="setting-yellow" type="number" inputmode="numeric" min="1" max="30" step="1" required />
+      </label>
+      <label for="setting-timeout">Series timeout (seconds of silence)
+        <input id="setting-timeout" type="number" inputmode="decimal" min="0.5" max="60" step="0.1" required />
+      </label>
+      <div class="dialog-actions">
+        <button type="button" id="settings-defaults" class="btn">Defaults</button>
+        <span class="dialog-spacer"></span>
+        <button type="button" id="settings-cancel" class="btn">Cancel</button>
+        <button type="submit" id="settings-save" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
