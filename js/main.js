@@ -1,23 +1,48 @@
 /**
- * Entry point: wires input events → tempo engine → UI rendering.
+ * Entry point: wires input events → engines → UI rendering.
  * All the app's side effects live here — listeners, lock timer, pulse
  * animation loop, graph dialog, immersive mode (CSS class toggling +
- * native Fullscreen API lifecycles), wake lock, settings dialog — so the
+ * native Fullscreen API lifecycles), metronome mode wiring (audio start,
+ * beat visuals, long-press buttons), wake lock, settings dialog — so the
  * modules it imports stay testable and reusable.
  *
- * Timing rule for the whole app: everything goes through `eventClockMs` /
- * `nowMs`, i.e. the monotonic performance.now() clock. Date.now() is never
- * used — wall-clock jumps would corrupt the interval math.
+ * Timing rules for the whole app:
+ * - Tap timestamps: `eventClockMs`/`nowMs`, i.e. the monotonic
+ *   performance.now() clock. Date.now() is never used — wall-clock jumps
+ *   would corrupt the interval math.
+ * - Metronome beats: the AUDIO clock inside js/metronome.js; the rAF loop
+ *   here only consumes due beats for the visuals. setInterval drives
+ *   neither (it coarsely ticks the series timeouts only).
  */
 
 import { createTempoEngine } from './tempo.js';
 import { loadSettings, saveSettings, parseSettings, DEFAULT_SETTINGS } from './settings.js';
+import { loadMetronomeSettings, saveMetronomeSettings } from './settings.js';
 import { initUi } from './ui.js';
 import { createWakeLock } from './wakelock.js';
+import { createMetronome } from './metronome.js';
+import { clampBpm, metronomeBpmOnSwitch, createTempoTapRoll } from './mode.js';
+import { createVisual } from './visuals.js';
 
 const settings = loadSettings();
 const engine = createTempoEngine(settings);
 const ui = initUi();
+
+const metroSettings = loadMetronomeSettings();
+const metronome = createMetronome({
+  bpm: metroSettings.bpm,
+  volume: metroSettings.volume,
+  muted: metroSettings.muted,
+  beatsPerBar: metroSettings.beatsPerBar,
+});
+const metroRoll = createTempoTapRoll();
+const flashVisual = createVisual(
+  metroSettings.visualMode,
+  document.getElementById('metro'),
+  { reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches },
+);
+
+let currentMode = 'tap';
 
 const els = {
   tapZone: document.getElementById('tap-zone'),
@@ -36,6 +61,19 @@ const els = {
   graphClose: document.getElementById('graph-close'),
   immersiveToggle: document.getElementById('immersive-toggle'),
   immersiveExit: document.getElementById('immersive-exit'),
+  modeTabTap: document.getElementById('mode-tap'),
+  modeTabMetronome: document.getElementById('mode-metronome'),
+  metro: document.getElementById('metro'),
+  metroTapfield: document.getElementById('metro-tapfield'),
+  metroBpm: document.getElementById('metro-bpm'),
+  metroHint: document.getElementById('metro-hint'),
+  beatDots: document.getElementById('beat-dots'),
+  metroBpmInput: document.getElementById('metro-bpm-input'),
+  metroMinus: document.getElementById('metro-minus'),
+  metroPlus: document.getElementById('metro-plus'),
+  metroPlay: document.getElementById('metro-play'),
+  metroVolume: document.getElementById('metro-volume'),
+  metroMute: document.getElementById('metro-mute'),
 };
 
 // Latest engine snapshot, kept for redraws that happen without a
@@ -82,27 +120,325 @@ function handleReset() {
   renderAll();
 }
 
-/* ---------- Input: taps ---------- */
+/* ---------- Mode switching & handoff ----------
+   Both handoffs below are the SPEC's semantics (see README):
+   - Tap → Metronome: prefer the measured reference BPM; else the last
+     persisted metronome tempo; else 120.
+   - Metronome → Tap: series are reset and the metronome BPM becomes the
+     reference (series 1), so new measured taps are deviations vs it.
+   Play state never survives a switch: it belongs to one mode only. */
 
-// NOTE: the tap handler is attached to the tap zone ONLY. The graph, its
-// Enlarge button and the close button all live OUTSIDE it (history section
-// and dialogs), so interacting with them can never register as a tap.
-els.tapZone.addEventListener('pointerdown', (event) => {
-  // One handler covers mouse, touch and pen. isPrimary filters out
-  // multi-finger accidents (second finger = phantom tap).
-  if (!event.isPrimary) return;
-  // preventDefault stops double-tap zoom / scrolling from eating our tap.
-  event.preventDefault();
-  handleTap(eventClockMs(event));
+function setMode(next) {
+  if (next === currentMode) return;
+
+  // Bail out of any open overlay first — #history (its host) may vanish.
+  if (els.graphDialog.open) els.graphDialog.close();
+
+  if (next === 'metronome') {
+    metronome.setBpm(metronomeBpmOnSwitch({
+      referenceBpm: engine.getState().referenceBpm,
+      savedBpm: metroSettings.bpm,
+    }));
+    metroRoll.reset();
+  } else {
+    if (metronome.isPlaying()) stopMetronome(); // playing → stop silently
+    engine.reset();
+    engine.setReference(metronome.getBpm());
+    metroRoll.reset();
+  }
+
+  currentMode = next;
+  document.body.classList.toggle('mode-metronome', next === 'metronome');
+  els.modeTabTap.classList.toggle('active', next === 'tap');
+  els.modeTabTap.setAttribute('aria-pressed', String(next === 'tap'));
+  els.modeTabMetronome.classList.toggle('active', next === 'metronome');
+  els.modeTabMetronome.setAttribute('aria-pressed', String(next === 'metronome'));
+
+  if (next === 'tap') {
+    renderAll(); // shows "Reference locked: <bpm> BPM" from the handoff
+  } else {
+    updateMetroBpmDisplay();
+  }
+}
+
+/* ---------- Mode swipe + tempo taps (shared gesture surfaces) ----------
+   The two modes behave like pages of a pager: METRONOME sits to the
+   RIGHT of Tap. Finger swipe LEFT → Metronome, finger swipe RIGHT → Tap
+   (standard pager directions; invert the two branches to mirror it).
+
+   WHY screen taps dispatch on POINTERUP: the same finger both taps and
+   swipes, so a pointerdown cannot be dispatched blindly. The tap keeps
+   its ORIGINAL pointerdown timestamp (captured to the ms above), so
+   tempo accuracy is untouched — only the visual update waits for the
+   release. Keyboard/pedal taps stay immediate like before.
+   Threshold (48 px) must dwarf the wiggle of a fast thumb tap:
+   accidental swipes during rhythm tapping would otherwise switch modes
+   mid-song. Vertical-dominant travel never swipes. */
+
+// NOTE: handlers attach to their own surfaces ONLY. The graph, its buttons
+// and the metronome controls all live outside #metro-tapfield / #tap-zone,
+// so interacting with them can never register as a tap or a swipe.
+const SWIPE_THRESHOLD_PX = 48;
+
+function bindModeSwipe(surface, onTap) {
+  let gesture = null; // { pointerId, x, y, timeMs, decided, dead, swiped }
+
+  surface.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || gesture) return;
+    // preventDefault stops double-tap zoom / scrolling / text selection.
+    event.preventDefault();
+    gesture = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      timeMs: eventClockMs(event), // the tap's true timestamp, if it is a tap
+      decided: false, // horizontal vs vertical verdict not made yet
+      dead: false, // decided vertical → neither tap nor swipe
+      swiped: false,
+    };
+    // Capture: a swipe that leaves the surface keeps tracking and still
+    // ends here (pointerup fires on the capturing element).
+    try {
+      surface.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* capture unsupported → swipe only works when released on-surface */
+    }
+  });
+
+  surface.addEventListener('pointermove', (event) => {
+    if (!gesture || event.pointerId !== gesture.pointerId || gesture.swiped || gesture.dead) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    // Dead-zone first: under ~12 px the pointer could still be either a
+    // tap or a swipe — no verdict, keep collecting.
+    if (!gesture.decided && Math.hypot(dx, dy) < 12) return;
+    if (!gesture.decided) {
+      gesture.decided = true;
+      if (Math.abs(dx) < Math.abs(dy)) {
+        gesture.dead = true; // vertical travel: neither swipe nor tap
+        return;
+      }
+    }
+    if (Math.abs(dx) < SWIPE_THRESHOLD_PX) return;
+    const goingRight = dx > 0;
+    if (goingRight && currentMode === 'metronome') setMode('tap');
+    else if (!goingRight && currentMode === 'tap') setMode('metronome');
+    else return; // wrong direction for this page — stays a dead gesture
+    gesture.swiped = true; // consumed as a swipe; never a tap
+  });
+
+  for (const type of ['pointerup', 'pointercancel']) {
+    surface.addEventListener(type, (event) => {
+      if (!gesture || event.pointerId !== gesture.pointerId) return;
+      const g = gesture;
+      gesture = null;
+      if (g.swiped || g.dead || type === 'pointercancel') return; // not a tap
+      onTap(g.timeMs); // original pointerdown timestamp → timing stays exact
+    });
+  }
+}
+
+bindModeSwipe(els.tapZone, handleTap);
+bindModeSwipe(els.metroTapfield, (t) => metroTempoTap(t));
+
+/* ---------- Metronome: tap-to-set, buttons, start/stop ---------- */
+
+/** Persist + apply + display. Every tempo path funnels through here. */
+function applyMetroBpm(bpm) {
+  metronome.setBpm(bpm);
+  if (metroSettings.bpm !== bpm) {
+    metroSettings.bpm = bpm;
+    saveMetronomeSettings(metroSettings); // last metronome tempo persists
+  }
+  updateMetroBpmDisplay(bpm);
+}
+
+function updateMetroBpmDisplay(bpm = metronome.getBpm()) {
+  els.metroBpm.textContent = String(bpm ?? '—');
+  // Never fight a user who is typing — sync only when the input is idle.
+  if (document.activeElement !== els.metroBpmInput) {
+    els.metroBpmInput.value = String(bpm ?? '');
+  }
+}
+
+function metroAdjust(delta) {
+  applyMetroBpm(clampBpm(metronome.getBpm() + delta));
+}
+
+/** Tap on the metronome stage (or Right Arrow): sets the tempo live. */
+async function metroTempoTap(now) {
+  // Warms up the AudioContext inside this gesture so the first ▶ press
+  // needs no extra unlock round-trip on iOS.
+  await metronome.ensureAudio();
+  metroRoll.tap(now);
+  const bpm = metroRoll.getBpm(); // null until the 3rd tap (spec)
+  if (bpm != null) applyMetroBpm(bpm);
+  else updateMetroBpmDisplay();
+}
+
+function showMetroHint() {
+  els.metroHint.textContent =
+    '🔇 No sound yet — press ▶ again. On iPhone/iPad the silent/ringer switch mutes Web Audio.';
+  els.metroHint.hidden = false;
+}
+
+function hideMetroHint() {
+  els.metroHint.hidden = true;
+}
+
+/* Beat visuals: one rAF loop consumes due beats from the AUDIO clock and
+   pushes them to the flash mode + dots. Zero frames at rest (same
+   convention as the graph pulse loop). */
+let beatRafId = null;
+
+function setDots(currentBeat) {
+  [...els.beatDots.children].forEach((dot, index) => {
+    dot.classList.toggle('on', index === currentBeat);
+  });
+}
+
+function beatLoop() {
+  for (const { beat } of metronome.takeDueBeats()) {
+    flashVisual.show(beat);
+    setDots(beat);
+  }
+  if (metronome.isPlaying()) {
+    beatRafId = requestAnimationFrame(beatLoop);
+  } else {
+    beatRafId = null;
+  }
+}
+
+function startBeatLoop() {
+  if (beatRafId === null) beatRafId = requestAnimationFrame(beatLoop);
+}
+
+function stopBeatLoop() {
+  if (beatRafId !== null) cancelAnimationFrame(beatRafId);
+  beatRafId = null;
+  flashVisual.reset();
+  setDots(-1);
+}
+
+function updatePlayButton() {
+  const playing = metronome.isPlaying();
+  els.metroPlay.textContent = playing ? '■ Stop' : '▶ Start';
+  els.metroPlay.classList.toggle('playing', playing);
+}
+
+function stopMetronome() {
+  metronome.stop();
+  stopBeatLoop();
+  updatePlayButton();
+}
+
+async function startMetronome() {
+  metroRoll.reset();
+  const state = await metronome.start();
+  if (state !== 'running') {
+    // Autoplay policy or Silent-mode block: keep everything visible but
+    // explain — never leave the user tapping a dead-silent metronome.
+    showMetroHint();
+    return;
+  }
+  hideMetroHint();
+  updatePlayButton();
+  startBeatLoop();
+}
+
+async function metroLeftAction() {
+  if (metronome.isPlaying()) {
+    // Stop + return to Tap mode: the metronome BPM becomes the reference.
+    stopMetronome();
+    setMode('tap');
+  } else {
+    await startMetronome();
+  }
+}
+
+els.metroPlay.addEventListener('click', async () => {
+  els.metroPlay.blur(); // keep pedal arrows alive for the keydown router
+  if (metronome.isPlaying()) stopMetronome();
+  else await startMetronome();
+});
+
+/**
+ * ±1 BPM buttons with long-press auto-repeat (hold to slide).
+ * WHY pointer events, not click: repeat needs down/up semantics; and a
+ * click handler would double-fire after pointerdown. Preventing default
+ * on pointerdown suppresses the ghost click on touch devices.
+ */
+function bindNudge(button, delta) {
+  let holdTimer = null;
+  let repeatTimer = null;
+  const stopRepeat = () => {
+    clearTimeout(holdTimer);
+    clearInterval(repeatTimer);
+    holdTimer = repeatTimer = null;
+  };
+  button.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary) return;
+    event.preventDefault();
+    metroAdjust(delta);
+    holdTimer = setTimeout(() => {
+      repeatTimer = setInterval(() => metroAdjust(delta), 85);
+    }, 420);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    button.addEventListener(type, stopRepeat);
+  }
+  button.addEventListener('click', () => button.blur()); // pedal-safe focus
+}
+
+bindNudge(els.metroMinus, -1);
+bindNudge(els.metroPlus, 1);
+
+// Blur so a clicked +/- (or any metro control) never swallows pedal arrows.
+for (const button of [els.metroPlay, els.metroMute]) {
+  button.addEventListener('click', () => button.blur());
+}
+
+els.metroBpmInput.addEventListener('change', () => {
+  // Clamps through applyMetroBpm → parseSettings-equivalent for the range.
+  applyMetroBpm(clampBpm(els.metroBpmInput.value));
+});
+els.metroBpmInput.addEventListener('blur', () => updateMetroBpmDisplay());
+
+els.metroVolume.addEventListener('input', () => {
+  const volume = Number(els.metroVolume.value) / 100;
+  metronome.setVolume(volume);
+  metroSettings.volume = volume;
+  saveMetronomeSettings(metroSettings);
+});
+
+els.metroMute.addEventListener('click', () => {
+  const muted = !metroSettings.muted;
+  metronome.setMuted(muted);
+  metroSettings.muted = muted;
+  saveMetronomeSettings(metroSettings);
+  els.metroMute.setAttribute('aria-pressed', String(muted));
+  els.metroMute.textContent = muted ? '🔇 Muted' : '🔇 Mute';
+});
+
+/* ---------- Mode tabs ---------- */
+
+els.modeTabTap.addEventListener('click', () => {
+  setMode('tap');
+  els.modeTabTap.blur();
+});
+
+els.modeTabMetronome.addEventListener('click', () => {
+  setMode('metronome');
+  els.modeTabMetronome.blur();
 });
 
 /* ---------- Input: keyboard (incl. AirTurn pedal = arrow keys) ---------- */
 
 /**
  * True when the key should be ignored because it is meant for a form
- * control (e.g. arrows inside the Settings number inputs must not tap).
- * The enlarged-graph dialog is NOT treated this way: its focus delegate is
- * the dialog element itself, so pedal arrows keep working there.
+ * control (e.g. arrows inside number inputs must not tap). The enlarged-
+ * graph dialog is NOT treated this way: its focus delegate is the dialog
+ * element itself, so pedal arrows keep working there.
  */
 function isFormTarget(event) {
   const el = event.target;
@@ -110,20 +446,36 @@ function isFormTarget(event) {
 }
 
 document.addEventListener('keydown', (event) => {
-  if (event.repeat) return; // holding a key/pedal must auto-repeat
-  // Settings owns the keyboard while open: arrows adjust its number inputs.
-  // The enlarged graph deliberately does NOT own them — pedal users read
-  // the big graph and keep tapping (→) / resetting (←).
-  if (els.settingsDialog.open) return;
+  if (els.settingsDialog.open) return; // settings owns the keyboard
   if (isFormTarget(event)) return;
 
-  // Escape leaves immersive mode (a no-op when not immersed). Native
-  // dialog closing already happened above via the settingsDialog guard.
   if (event.code === 'Escape') {
     exitImmersive();
     return;
   }
 
+  if (currentMode === 'metronome') {
+    // Per-mode pedal mapping (README table). ArrowRight/Left guard
+    // against auto-repeat; Up/Down DELIBERATELY allow it — holding
+    // nudges the tempo in steps, which players expect.
+    if (event.code === 'ArrowRight') {
+      event.preventDefault();
+      metroTempoTap(eventClockMs(event));
+    } else if (event.code === 'ArrowLeft') {
+      event.preventDefault();
+      metroLeftAction();
+    } else if (event.code === 'ArrowUp') {
+      event.preventDefault();
+      metroAdjust(1);
+    } else if (event.code === 'ArrowDown') {
+      event.preventDefault();
+      metroAdjust(-1);
+    }
+    return;
+  }
+
+  // Tap mode: holding a key/pedal must machine-gun taps — ignore repeats.
+  if (event.repeat) return;
   if (event.code === 'ArrowRight') {
     event.preventDefault(); // stop the page from scrolling horizontally
     handleTap(eventClockMs(event));
@@ -136,9 +488,13 @@ document.addEventListener('keydown', (event) => {
 /* ---------- Series timeout: lock even when the user simply stops ---------- */
 /* Polling every 200 ms (instead of arming a timer on each tap) keeps the
    logic trivial and robust — worst case the series locks 200 ms late,
-   which nobody can perceive on a 3 s timeout. */
+   which nobody can perceive on a 3 s timeout. Also expires the
+   metronome tap-to-set roll. */
 setInterval(() => {
   if (engine.tick(nowMs())) renderAll();
+  if (currentMode === 'metronome' && metroRoll.tick(nowMs())) {
+    updateMetroBpmDisplay(); // roll expired → back to the applied BPM
+  }
 }, 200);
 
 /* ---------- Provisional-point pulse ----------
@@ -164,7 +520,7 @@ function ensurePulseLoop() {
 
 /* ---------- Enlarged graph ----------
    A modal <dialog>, NOT the Fullscreen API: iPhone Safari has no element
-   fullscreen, and dialogs give us backdrop, Escape handling and z-order
+   fullscreen, and dialogs give backdrop, Escape handling and z-order
    on every supported browser. */
 
 function openGraph() {
@@ -209,6 +565,62 @@ els.graphDialog.addEventListener('close', () => {
 // closes — X and Escape remain the primary, discoverable ways.
 els.graphDialog.addEventListener('click', (event) => {
   if (event.target === els.graphDialog) els.graphDialog.close();
+});
+
+/* ---------- Buttons ---------- */
+
+els.resetButton.addEventListener('click', () => {
+  handleReset();
+  // Drop focus so pedal arrow keys are never swallowed by isFormTarget().
+  els.resetButton.blur();
+});
+
+/* ---------- Settings dialog ---------- */
+
+function openSettings() {
+  els.green.value = String(settings.greenThreshold);
+  els.yellow.value = String(settings.yellowThreshold);
+  // Stored in ms, shown in seconds: it is "3 seconds" to a musician.
+  els.timeout.value = String(settings.timeoutMs / 1000);
+  els.settingsDialog.showModal();
+}
+
+function saveFromInputsAndClose() {
+  // Route through parseSettings: clamps out-of-range input, fixes
+  // green > yellow, and guarantees the stored + in-memory values match.
+  const next = parseSettings({
+    greenThreshold: Number(els.green.value),
+    yellowThreshold: Number(els.yellow.value),
+    timeoutMs: Math.round(Number(els.timeout.value) * 1000),
+  });
+  settings.greenThreshold = next.greenThreshold;
+  settings.yellowThreshold = next.yellowThreshold;
+  settings.timeoutMs = next.timeoutMs;
+  saveSettings(settings);
+  engine.applySettings(settings);
+  renderAll();
+  els.settingsDialog.close();
+}
+
+els.settingsButton.addEventListener('click', () => {
+  openSettings();
+  els.settingsButton.blur();
+});
+
+els.form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  saveFromInputsAndClose();
+});
+
+els.cancel.addEventListener('click', () => {
+  els.settingsDialog.close();
+});
+
+// Fill the form with defaults; nothing is persisted until Save is pressed.
+els.defaults.addEventListener('click', () => {
+  els.green.value = String(DEFAULT_SETTINGS.greenThreshold);
+  els.yellow.value = String(DEFAULT_SETTINGS.yellowThreshold);
+  els.timeout.value = String(DEFAULT_SETTINGS.timeoutMs / 1000);
 });
 
 /* ---------- Immersive (full-screen) mode ----------
@@ -281,62 +693,6 @@ els.immersiveExit.addEventListener('click', () => {
   els.immersiveExit.blur();
 });
 
-/* ---------- Buttons ---------- */
-
-els.resetButton.addEventListener('click', () => {
-  handleReset();
-  // Drop focus so pedal arrow keys are never swallowed by isFormTarget().
-  els.resetButton.blur();
-});
-
-/* ---------- Settings dialog ---------- */
-
-function openSettings() {
-  els.green.value = String(settings.greenThreshold);
-  els.yellow.value = String(settings.yellowThreshold);
-  // Stored in ms, shown in seconds: it is "3 seconds" to a musician.
-  els.timeout.value = String(settings.timeoutMs / 1000);
-  els.settingsDialog.showModal();
-}
-
-function saveFromInputsAndClose() {
-  // Route through parseSettings: clamps out-of-range input, fixes
-  // green > yellow, and guarantees the stored + in-memory values match.
-  const next = parseSettings({
-    greenThreshold: Number(els.green.value),
-    yellowThreshold: Number(els.yellow.value),
-    timeoutMs: Math.round(Number(els.timeout.value) * 1000),
-  });
-  settings.greenThreshold = next.greenThreshold;
-  settings.yellowThreshold = next.yellowThreshold;
-  settings.timeoutMs = next.timeoutMs;
-  saveSettings(settings);
-  engine.applySettings(settings);
-  renderAll();
-  els.settingsDialog.close();
-}
-
-els.settingsButton.addEventListener('click', () => {
-  openSettings();
-  els.settingsButton.blur();
-});
-
-els.form.addEventListener('submit', (event) => {
-  event.preventDefault();
-  saveFromInputsAndClose();
-});
-
-els.cancel.addEventListener('click', () => {
-  els.settingsDialog.close();
-});
-
-// Fill the form with defaults; nothing is persisted until Save is pressed.
-els.defaults.addEventListener('click', () => {
-  els.green.value = String(DEFAULT_SETTINGS.greenThreshold);
-  els.yellow.value = String(DEFAULT_SETTINGS.yellowThreshold);
-  els.timeout.value = String(DEFAULT_SETTINGS.timeoutMs / 1000);
-});
-
 /* ---------- Crisp canvases on resize / rotation ----------
    drawGraph re-sizes its backing store from clientWidth/Height on every
    draw, so a plain redraw is all a layout change needs. Observing the
@@ -352,5 +708,7 @@ resizeObserver.observe(ui.canvases.large);
 
 createWakeLock();
 
-// First paint (also re-renders after any settings change).
+// First paint (also re-renders after any settings change), plus a correct
+// metronome stage before the first mode switch.
 renderAll();
+updateMetroBpmDisplay();

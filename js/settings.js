@@ -77,3 +77,61 @@ export function saveSettings(settings) {
     /* ignore */
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * Metronome settings — deliberately a SEPARATE versioned key, per the
+ * same conventions as the tempo settings: untrusted input, strict
+ * clamping, silent failures on blocked storage. Never merged into the
+ * tempo settings object: the two modes evolve independently.
+ * ------------------------------------------------------------------ */
+
+const METRONOME_STORAGE_KEY = 'tap-tempo-v2:metronome:v1';
+
+export const DEFAULT_METRONOME_SETTINGS = {
+  bpm: 120,
+  volume: 0.8,
+  muted: false, // muted = visual only
+  visualMode: 'flash', // the only visual mode shipped today (js/visuals.js)
+  beatsPerBar: 4, // 4/4 only for now; a parameter for the future
+};
+
+const METRONOME_LIMITS = {
+  bpm: [30, 200], // same range the UI and clampBpm() enforce
+  volume: [0, 1],
+  beatsPerBar: [2, 8], // future-proof; UI keeps 4
+};
+
+// Extend this list together with js/visuals.js when new modes arrive.
+const VISUAL_MODE_NAMES = ['flash'];
+
+/**
+ * Validate/sanitize unknown data into metronome settings (pure, tested).
+ */
+export function parseMetronomeSettings(raw) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  return {
+    bpm: Math.round(clampNumber(o.bpm, METRONOME_LIMITS.bpm, DEFAULT_METRONOME_SETTINGS.bpm)),
+    volume: Math.round(clampNumber(o.volume, METRONOME_LIMITS.volume, DEFAULT_METRONOME_SETTINGS.volume) * 100) / 100,
+    muted: o.muted === true,
+    visualMode: VISUAL_MODE_NAMES.includes(o.visualMode) ? o.visualMode : DEFAULT_METRONOME_SETTINGS.visualMode,
+    beatsPerBar: Math.round(clampNumber(o.beatsPerBar, METRONOME_LIMITS.beatsPerBar, DEFAULT_METRONOME_SETTINGS.beatsPerBar)),
+  };
+}
+
+/** Same fail-silent strategy as loadSettings() (private mode, corrupt JSON). */
+export function loadMetronomeSettings() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(METRONOME_STORAGE_KEY) ?? 'null');
+    return parseMetronomeSettings(raw);
+  } catch {
+    return { ...DEFAULT_METRONOME_SETTINGS };
+  }
+}
+
+export function saveMetronomeSettings(settings) {
+  try {
+    localStorage.setItem(METRONOME_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    /* ignore */
+  }
+}

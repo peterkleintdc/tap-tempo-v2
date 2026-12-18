@@ -2,7 +2,8 @@
 
 A tiny, dependency-free web app for musicians: **tap the tempo of a song,
 then re-tap later (e.g. mid-rehearsal) to see if you drifted** from the
-original tempo.
+original tempo — plus a **Metronome mode** that clicks at any tempo, with
+live tap-to-set.
 
 - First series you tap becomes the **reference**.
 - Every series after that shows its **deviation from the reference** with a
@@ -19,7 +20,31 @@ JavaScript (ES modules).
 
 ## How to use
 
-### Tapping
+### Modes
+
+The header tabs **Tap | Metronome** switch modes. They share one notion of
+tempo:
+
+- **Swipe to switch**: on either main surface (tap zone / metronome
+  stage), a horizontal swipe changes mode — **finger left → Metronome**,
+  **finger right → Tap** (Metronome sits "to the right", like a pager).
+  Horizontal-dominant travel only, so rhythm tapping can never trigger it.
+- **Tap → Metronome**: the metronome loads the measured **reference BPM**
+  if one exists; otherwise the last metronome tempo you used; otherwise 120.
+- **Metronome → Tap**: all series are reset **and the metronome BPM becomes
+  the reference (series 1)** — subsequent re-taps are measured *against the
+  tempo you were clicking*. The handoff is visible as
+  *"Reference locked: … BPM"*.
+
+### Pedal & keys — per mode
+
+| Key / pedal | Tap mode | Metronome mode |
+| --- | --- | --- |
+| **Right Arrow** (right pedal) | tap (measure tempo) | tap a new tempo — rolling last-8 + outlier filter, **applies from the 3rd tap**, live while playing |
+| **Left Arrow** (left pedal) | reset all series | not playing → **Start** · playing → **Stop and switch to Tap mode** (metronome BPM becomes the reference) |
+| **Up / Down Arrow** | — | ±1 BPM (hold = repeat) |
+
+### Tapping (Tap mode)
 
 | Action | Touch / mouse | Keyboard / pedal |
 | --- | --- | --- |
@@ -87,6 +112,39 @@ It then starts with **no Safari UI at all** — a true full-screen app, with
 the screen wake lock keeping it awake. On Android, Chrome's *Install app*
 menu item does the same via the web app manifest.
 
+### Metronome mode
+
+Switch with the **Metronome** tab. The stage shows the beat indicator
+(4 dots — beat 1 red), a giant BPM number and the controls; the whole
+**upper stage area is a tap-to-set surface**, and the Right Arrow does the
+same:
+
+- **Tap a new tempo**: 2 taps load nothing; from the **3rd tap** the
+  rolling-window estimate (same outlier-rejecting math as tap mode)
+  applies **live** — the beat re-schedules without stopping. Keep tapping
+  and it follows you; stop for 3 s and the roll resets (keep the tempo).
+- **Start/ Stop**: the ▶ button, or **Left Arrow** while stopped.
+- **Stop & back**: **Left Arrow** while playing stops and returns to Tap
+  mode with the metronome BPM as the new reference (see *Modes* above).
+- **Fine tune**: −/+ buttons (press and **hold** to auto-repeat), the
+  number input, or **Up/Down Arrow** (±1). Range **30–200 BPM**.
+- **Volume & Mute**: slider + mute toggle below the tempo controls; the
+  setting persists. Muted = visual beat only.
+
+Sound & visuals: synthesized clicks (oscillator, no audio files) — beat 1
+accented higher, beats 2–4 softer. The whole stage flashes on every beat
+(beat 1 red, others white) and the dots track the bar; users with
+`prefers-reduced-motion` get a dimmer, shorter flash. Only 4/4 for now,
+but `beatsPerBar` is a parameter throughout.
+
+**Audio notes:**
+
+- The audio engine starts on your first user **gesture** (start button or
+  a tap) — browser autoplay policies require it. If no sound is heard,
+  press ▶ again; a hint appears.
+- On **iPhone/iPad the ringer switch (Silent mode) also mutes Web Audio**.
+  Flip the switch if the metronome is silent but visuals run.
+
 ### With an AirTurn pedal
 
 The app listens for plain **arrow keys**, which is how Bluetooth pedals like
@@ -97,17 +155,19 @@ as a keyboard:
 2. Set it to the **mode that sends Right/Left arrow keys** — switch modes by
    holding the Mode button until the LED blinks that many times (check the
    pedal's mode chart for the mapping of your model/firmware).
-3. Then: **right pedal taps, left pedal resets.**
-
-> The previous version of this app recommended pedal **Mode 5**; verify in
-> your pedal's manual which mode maps to arrow keys if taps don't register.
+3. Then: **right pedal taps, left pedal resets/starts — see the per-mode
+   table above.**
 
 Tips:
 
-- Hold the pedal down: the OS auto-repeat is deliberately ignored; every
-  **press** is exactly one tap.
+- Hold the pedal down: the OS auto-repeat is deliberately ignored for TAP
+  actions (one press = exactly one tap) in **both** modes; in Metronome
+  mode Up/Down deliberately *use* auto-repeat for ±1 BPM nudges.
 - The app holds a **screen wake lock** while open (silently skipped on
-  browsers that don't support it), so the iPad won't sleep mid-song.
+  browsers that don't support it), so the iPad won't sleep mid-song —
+  metronome included.
+- Modes can only be switched from the header: in immersive full-screen,
+  tap the ⛶ Exit chip first.
 
 ### Settings (⚙ top right)
 
@@ -131,11 +191,11 @@ browsers.)
 
 ## Run the tests
 
-Zero-dependency pure-function tests for the tempo logic (median/outlier
-rejection, BPM math, series lifecycle, settings validation):
+Zero-dependency pure-function tests (tempo logic, clamping, mode handoffs,
+tap-to-set roll, metronome scheduler math, settings validation):
 
 ```sh
-node tests/tempo.test.js      # or: npm test
+npm test                       # = node tests/tempo.test.js + node tests/metronome.test.js
 ```
 
 or open `tests/tests.html` in the browser while the server is running.

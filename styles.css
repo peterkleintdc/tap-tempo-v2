@@ -81,6 +81,43 @@ body {
   text-transform: uppercase;
 }
 
+/* ---------- Mode tabs ----------
+   Segmented control in the header's center slot (former title spot). */
+.mode-tabs {
+  display: flex;
+}
+
+.mode-tab {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 10px 16px;
+  font-size: clamp(14px, 2.4vmin, 19px);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mode-tab:first-child {
+  border-radius: 10px 0 0 10px;
+}
+
+.mode-tab:last-child {
+  border-radius: 0 10px 10px 0;
+  border-left: none;
+}
+
+.mode-tab.active {
+  background: var(--panel);
+  color: var(--text);
+  border-color: #4a5360;
+}
+
+.mode-tab:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+  z-index: 1; /* keep the ring visible over the neighbouring tab */
+}
+
 /* ---------- Buttons ---------- */
 
 .btn {
@@ -125,6 +162,11 @@ body {
   text-align: center;
   cursor: pointer;
   padding: 3vmin;
+  /* Own ALL gestures (mode-switch swipe + taps): `manipulation` lets the
+     browser claim a horizontal pan and fire pointercancel mid-swipe —
+     the swipe silently died on touch devices (worked with a mouse).
+     There is nothing to scroll on these surfaces, so nothing is lost. */
+  touch-action: none;
   /* Fast but not instant: a 120 ms color fade reads as "registered",
      instant swaps can be missed entirely at a glance. */
   transition: background-color 120ms ease;
@@ -395,6 +437,196 @@ dialog::backdrop {
 
 .dialog-spacer {
   flex: 1;
+}
+
+/* ---------- Metronome mode ----------
+   body.mode-metronome swaps the tap layout for the metronome stage. The
+   history section (list + graph) is tap-mode-only. */
+
+body.mode-metronome #tap-zone,
+body.mode-metronome #history {
+  display: none;
+}
+
+#metro {
+  display: none;
+}
+
+body.mode-metronome #metro {
+  /* Shares the tap-mode grid area — works in the landscape split too. */
+  grid-area: tap;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Upper flexible part: the tap-to-set surface. */
+#metro-tapfield {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3vmin;
+  padding: 3vmin;
+  cursor: pointer;
+  text-align: center;
+  /* Same as #tap-zone: gestures belong to the app, not the browser —
+     no pointercancel mid-swipe on touch devices. */
+  touch-action: none;
+}
+
+/* Beat indicator: 4 dots; dot 1 is always red (bar start, like the flash),
+   the current one lights up bright + grows slightly. */
+.beat-dots {
+  display: flex;
+  gap: 3.5vmin;
+}
+
+.beat-dot {
+  width: clamp(14px, 3.2vmin, 28px);
+  height: clamp(14px, 3.2vmin, 28px);
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.22;
+  transition: opacity 90ms ease, transform 90ms ease, background-color 90ms ease;
+}
+
+.beat-dot.first {
+  background: var(--red);
+}
+
+.beat-dot.on {
+  opacity: 1;
+  transform: scale(1.35);
+}
+
+.metro-hint {
+  color: var(--yellow);
+  font-size: clamp(15px, 3vmin, 24px);
+  max-width: 34em;
+}
+
+/* Bottom controls: deliberately OUTSIDE #metro-tapfield so their
+   pointerdowns can never register as tempo taps. */
+#metro-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px calc(env(safe-area-inset-right, 0px) + 16px)
+    calc(env(safe-area-inset-bottom, 0px) + 14px)
+    calc(env(safe-area-inset-left, 0px) + 16px);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.metro-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.btn-nudge {
+  width: clamp(56px, 13vmin, 88px);
+  padding: 10px 0;
+  font-size: clamp(26px, 5.4vmin, 44px);
+  font-weight: 700;
+}
+
+#metro-bpm-input {
+  width: clamp(96px, 20vmin, 150px);
+  padding: 10px 8px;
+  text-align: center;
+  font-size: clamp(26px, 5.4vmin, 44px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  /* The +/- buttons are the affordance: the spinner arrows only add noise. */
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+#metro-bpm-input::-webkit-inner-spin-button,
+#metro-bpm-input::-webkit-outer-spin-button {
+  display: none;
+}
+
+#metro-bpm-input:focus-visible,
+#metro-volume:focus-visible,
+.btn-nudge:focus-visible,
+.btn-play:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.btn-play {
+  padding: 10px 22px;
+  font-size: clamp(18px, 3.4vmin, 28px);
+  background: var(--green-bg);
+  border-color: transparent;
+}
+
+/* Playing state flips to red — stop is the destructive-ish action now. */
+.btn-play.playing {
+  background: var(--red-bg);
+}
+
+.metro-audio input[type="range"] {
+  flex: 1;
+  max-width: 260px;
+  accent-color: var(--green);
+  height: 30px; /* thumb must be grabbable on touch screens */
+}
+
+#metro-mute[aria-pressed="true"] {
+  background: var(--yellow-bg);
+  border-color: transparent;
+}
+
+/* ---------- Beat flash (js/visuals.js 'flash' mode) ----------
+   Applied to the whole stage: beat 1 red, beats 2-4 white. The removal
+   transition gives the decay; the class is only held ~120ms (70ms with
+   prefers-reduced-motion, where the colors are also dimmed). */
+#metro {
+  transition: background-color 90ms ease;
+}
+
+#metro.flash-accent {
+  background: var(--red-bg);
+}
+
+#metro.flash-beat {
+  background: #f2f5f7; /* bright but not pure white (less blinding) */
+  color: #111721; /* foreground flips so BPM stays readable on the flash */
+}
+
+#metro.flash-beat .beat-dot {
+  background: #111721;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #metro {
+    transition: none;
+  }
+
+  /* Softer flash option: dim tones + shorter hold (set in visuals.js). */
+  #metro.flash-accent {
+    background: #4a2220;
+  }
+
+  #metro.flash-beat {
+    background: #2c333d;
+    color: var(--text);
+  }
+
+  #metro.flash-beat .beat-dot {
+    background: var(--text);
+  }
 }
 
 /* ---------- Enlarged graph dialog ----------

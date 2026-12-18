@@ -26,7 +26,13 @@
     <button id="reset-button" class="btn" type="button">Reset all</button>
     <button id="immersive-toggle" class="btn btn-icon" type="button"
             aria-label="Toggle full-screen mode" title="Full screen">⛶</button>
-    <span class="app-title" aria-hidden="true">Tap&nbsp;Tempo</span>
+    <!-- Mode switch: the "title" spot became a segmented tab pair. Switching
+         is only possible from the header, so in immersive full-screen the
+         ⛶ Exit chip must be used first (documented in README). -->
+    <nav class="mode-tabs" aria-label="Mode">
+      <button id="mode-tap" class="mode-tab active" type="button" aria-pressed="true">Tap</button>
+      <button id="mode-metronome" class="mode-tab" type="button" aria-pressed="false">Metronome</button>
+    </nav>
     <button id="settings-button" class="btn" type="button" aria-haspopup="dialog">⚙ Settings</button>
   </header>
 
@@ -47,8 +53,44 @@
     <div id="deviation" class="deviation">Tap here or press → (right pedal)</div>
   </main>
 
+  <!-- Metronome stage: occupies the same grid area as the tap zone while
+       body.mode-metronome is set. The UPPER flexible part (#metro-tapfield)
+       is the "tap to set tempo" surface (pedal Right Arrow does the same);
+       the bottom controls block must never register tempo taps, which is
+       why the two are separate elements.
+       No <dialog> here → the dialog:not([open]) guard doesn't apply. -->
+  <section id="metro" aria-label="Metronome">
+    <div id="metro-tapfield">
+      <div id="beat-dots" class="beat-dots" aria-hidden="true">
+        <span class="beat-dot first"></span>
+        <span class="beat-dot"></span>
+        <span class="beat-dot"></span>
+        <span class="beat-dot"></span>
+      </div>
+      <div id="metro-bpm" class="bpm">120</div>
+      <div id="metro-hint" class="metro-hint" hidden></div>
+    </div>
+    <div id="metro-controls">
+      <div class="metro-row">
+        <button id="metro-minus" class="btn btn-nudge" type="button" aria-label="Decrease tempo by 1 BPM">−</button>
+        <input id="metro-bpm-input" type="number" inputmode="numeric" min="30" max="200" step="1"
+               aria-label="Metronome BPM (30 to 200)" />
+        <button id="metro-plus" class="btn btn-nudge" type="button" aria-label="Increase tempo by 1 BPM">+</button>
+        <button id="metro-play" class="btn btn-play" type="button">▶ Start</button>
+      </div>
+      <div class="metro-row metro-audio">
+        <label class="metro-vol" for="metro-volume">
+          <span aria-hidden="true">🔊</span>
+          <input id="metro-volume" type="range" min="0" max="100" step="1" aria-label="Volume" />
+        </label>
+        <button id="metro-mute" class="btn btn-small" type="button" aria-pressed="false">🔇 Mute</button>
+      </div>
+    </div>
+  </section>
+
   <!-- History: list of every series plus the canvas graph. Series live in
-       memory only (intentionally) — settings are the persisted state. -->
+       memory only (intentionally) — settings are the persisted state. (Tap
+       mode only: body.mode-metronome hides this whole section.) -->
   <section id="history" aria-label="Measured series">
     <div class="history-bar">
       <span class="history-title">History</span>

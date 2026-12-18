@@ -17,29 +17,56 @@ index.html            structure only; no logic, no inline JS/styles
 styles.css            dark high-contrast theme; mobile-first + landscape media query
 js/
   main.js             entry point: ALL side effects (listeners, lock timer,
-                      pulse animation loop, graph dialog, immersive mode,
-                      wake lock, settings dialog). Nothing here is
-                      unit-tested; keep it thin — it should only route
-                      input and render.
-  tempo.js            PURE core: BPM math, outlier rejection, series state
-                      machine. NO DOM access, ever. Timestamps are passed
-                      in (monotonic ms); the UI owns the clock.
-  ui.js               render: state snapshot → DOM + canvases. One
-                      direction only, no listeners inside. drawGraphs() is
-                      separate from render() so the pulse loop can refresh
-                      canvases at 60 fps without touching the DOM.
-                      initUi() grabs elements lazily (also keeps the
-                      module import-safe under Node).
+                      pulse + beat rAF loops, graph dialog, immersive mode,
+                      metronome wiring, wake lock, settings dialog).
+                      Nothing here is unit-tested; keep it thin — it should
+                      only route input and render.
+  tempo.js            PURE core of Tap mode: BPM math, outlier rejection,
+                      series state machine (incl. setReference() for the
+                      metronome handoff). NO DOM access, ever. Timestamps
+                      are passed in (monotonic ms); the UI owns the clock.
+  mode.js             PURE metronome-domain logic: clampBpm (30–200),
+                      metronomeBpmOnSwitch (pure handoff halves),
+                      createTempoTapRoll (tap-to-set, reuses computeBpm,
+                      applies from 3rd tap, expires after 3 s).
+  beat-clock.js       PURE scheduler math for the metronome: beat indices/
+                      times over a virtual audio clock. Committed beats
+                      never move; setBpm affects spacing from the beat
+                      after the next; stop/restart resets to beat 1. No
+                      DOM, no audio → unit-testable with plain numbers.
+  metronome.js        Metronome audio engine: wraps a beat-clock +
+                      AudioContext. Lookahead scheduling (25 ms setTimeout
+                      loop, 0.12 s window, 2 s when tab hidden) on the
+                      AUDIO clock; synthesized oscillator clicks (beat 1
+                      accented); volume/mute (mute = no clicks); audio
+                      unlock gesture (iOS). No DOM; visuals consume
+                      takeDueBeats() from a rAF loop.
+  visuals.js          Beat visual modes behind a tiny contract: create(el,
+                      {reducedMotion}) → {show(beat), reset()}. Ships
+                      'flash' (fullscreen red/white flash, honors
+                      prefers-reduced-motion). Register new modes here AND
+                      in settings.js VISUAL_MODE_NAMES.
+  ui.js               Tap-mode render: state snapshot → DOM + canvases.
+                      One direction only, no listeners inside.
+                      drawGraphs() is separate from render() so the pulse
+                      loop can refresh canvases at 60 fps without touching
+                      the DOM. initUi() grabs elements lazily (also keeps
+                      the module import-safe under Node).
   graph.js            <canvas> drawing for BOTH canvases (in-page +
                       enlarged dialog), size-aware (fonts/dots scale with
                       canvas height), draws the provisional live point.
                       No libraries.
-  settings.js         the ONLY localStorage user; parseSettings() is pure
-                      and clamps/sanitizes (storage is untrusted input).
+  settings.js         the ONLY localStorage user; TWO versioned keys
+                      (tempo settings + metronome settings) with their own
+                      strict parse/clamp functions (storage is untrusted
+                      input). Setlists would add a THIRD key.
   wakelock.js         Screen Wake Lock wrapper; fails silently by design.
 tests/
-  tempo.test.js       pure-function suite; runs in Node AND browser
-  tests.html          browser runner for the same file
+  harness.js          shared micro test harness (test/assert/report)
+  tempo.test.js       Tap-mode pure-function suite
+  metronome.test.js   Metronome pure-function suite (handoff, beat-clock,
+                      roll, settings parsing)
+  runner.js / tests.html   browser runner importing both suites
 tools/
   gen-icons.mjs       regenerates icons/*.png (pure Node, no deps) — the
                       icon "source" IS this script; run it after changes
@@ -48,10 +75,17 @@ tools/
 Data flow (one direction, every frame):
 
 ```
-input (pointerdown / ArrowRight) ─→ engine.tap(t)  ─┐
-200 ms timer                 ─→ engine.tick(t)  ─┼─→ ui.render(state, settings)
-settings dialog              ─→ applySettings    ─┘   └─→ ui.drawGraphs(state, settings)
-pulse rAF loop (tapping only) ─→ ui.drawGraphs(state, settings, now)  [canvases only]
+TAP MODE
+  input (pointerdown / ArrowRight) ─→ engine.tap(t)  ─┐
+  200 ms timer                 ─→ engine.tick(t)  ─┼─→ ui.render(state, settings)
+  settings dialog              ─→ applySettings    ─┘   └─→ ui.drawGraphs(state, settings)
+  pulse rAF loop (tapping only) ─→ ui.drawGraphs(state, settings, now)  [canvases only]
+
+METRONOME MODE
+  keys (→ tap-to-set, ↑↓ ±1, ← start/stop) ─→ mode.js roll/clamp ─→ metronome.setBpm/setVolume/…
+  metronome scheduler (25 ms setTimeout, 0.12-2 s lookahead on the AUDIO clock)
+      └─ schedules oscillator clicks + pushes pending beats
+  beat rAF loop (playing only) ─→ metronome.takeDueBeats() ─→ visuals.show(beat) + dot highlight
 ```
 
 ## Conventions
@@ -62,9 +96,14 @@ pulse rAF loop (tapping only) ─→ ui.drawGraphs(state, settings, now)  [canva
   only (see `eventClockMs` in main.js for the epoch-vs-monotonic check).
   Never introduce `Date.now()` into the tap path — wall-clock jumps corrupt
   intervals.
-- **Taps** go through `pointerdown` (never `click`); keyboard uses
-  `keydown` with an `e.repeat` guard. `touch-action: manipulation` and
-  `user-select: none` in CSS are part of the input contract — don't remove.
+- **Taps** go through pointer events (never `click`). Keyboard/pedal taps
+  dispatch immediately on `keydown`; SCREEN taps dispatch on `pointerup`
+  with the POINTERDOWN timestamp — the same finger also performs the
+  mode-switch swipe, so the gesture must be disambiguated by movement
+  (see bindModeSwipe in main.js). Timing accuracy is untouched; only the
+  visual update waits for the release. `touch-action: manipulation` and
+  `user-select: none` in CSS are part of the input contract — don't
+  remove.
 - **Two modals, two opposite keyboard rules** (both deliberate, keep the
   asymmetry):
   - Settings dialog **owns** the keys while open (arrows adjust its number
@@ -101,13 +140,20 @@ pulse rAF loop (tapping only) ─→ ui.drawGraphs(state, settings, now)  [canva
      apple-touch-icon/`apple-mobile-web-app-capable` metas make the home
      screen launch chromeless. `start_url`/`scope` in manifest.json are
      RELATIVE (project-page subpath) — keep them relative.
-- **Pure/testable first**: extend `tempo.js` (not main.js) for any tempo
-  math, and add tests. `node tests/tempo.test.js` must always pass.
+- **Pure/testable first**: extend tempo.js/mode.js (not main.js) for any
+  tempo math, and add tests. `npm test` (both suites) must always pass.
   Derivations shown in several places (e.g. live deviation) belong in the
   engine state (`liveDeviation`) — never recompute in each consumer.
-- **Settings** are untrusted: any new field must be added to
-  `parseSettings()` clamping and get a `DEFAULT_SETTINGS` entry. The
-  storage key ends in a version (`:v1`) — bump it on incompatible changes.
+- **Audio timing (critical)**: beat times derive ONLY from the
+  AudioContext clock via beat-clock.js; the setTimeout loop just runs the
+  scheduler early (lookahead), and setInterval NEVER produces timing.
+  Visuals consume due beats via rAF (`takeDueBeats()`), so a beat flashes
+  exactly once regardless of jitter. The AudioContext may only be
+  created/resumed inside a user gesture (iOS).
+- **Settings** are untrusted: any new field must be added to the matching
+  parse function (`parseSettings` for tempo, `parseMetronomeSettings` for
+  metronome — plus a `DEFAULT_*` entry). Each settings group has its own
+  versioned storage key (`:v1` suffix) — bump it on incompatible changes.
 - **Series live in memory only.** Deliberate: each rehearsal starts clean.
   Don't persist them to localStorage.
 - **English** everywhere (UI, comments, docs).
@@ -144,29 +190,73 @@ pulse rAF loop (tapping only) ─→ ui.drawGraphs(state, settings, now)  [canva
   dialog renders in-flow as a giant empty box and wrecks the page. The
   `dialog:not([open]) { display: none }` guard in styles.css is mandatory
   — keep it whenever dialogs are styled.
+- **Web Audio on iOS**: the AudioContext may only be created/resumed
+  inside a user gesture — which is why metronome start paths
+  (▶ button, tap-to-set pointerdown, key handlers) go through
+  `ensureAudio()`. The hardware ringer switch (Silent mode) additionally
+  mutes Web Audio on iPhone/iPad; the app surfaces a hint (and documents
+  it in the README) instead of pretending it is broken.
+- **touch-action vs. swipes (silent killer)**: with the body's
+  `touch-action: manipulation`, the BROWSER claims horizontal pans on
+  touch devices and fires `pointercancel` mid-swipe — before our
+  threshold is reached. Symptoms: swipes work with a mouse, never with a
+  finger. That's why the gesture surfaces (#tap-zone, #metro-tapfield)
+  declare `touch-action: none` and bindModeSwipe runs its own
+  dead-zone/verdict logic (≤12 px undecided, vertical > horizontal →
+  "dead" gesture, ≥48 px horizontal → mode switch, release otherwise →
+  tap with the pointerdown stamp). Don't re-add pan-y/manipulation on
+  those surfaces, and don't let browser scroll re-claim them.
+- **Background tabs throttle setTimeout to ≥1 s**: the metronome
+  scheduler widens its lookahead to 2 s while `document.hidden` — keep
+  that guard, or the beat drops out when the screen switches away.
 
-## How to add the metronome (when approved)
+## Metronome mode (implemented in 0.3.0) — how it fits together
 
-Do NOT implement it until asked. When you do:
+- **Mode state**: `currentMode` ('tap' | 'metronome') in main.js +
+  `body.mode-metronome` CSS class. The handoff halves are PURE and tested:
+  Tap→Metro prefers `engine.getState().referenceBpm`, else the persisted
+  metronome BPM, else 120 (`metronomeBpmOnSwitch` in mode.js).
+  Metro→Tap calls `engine.reset()` + `engine.setReference(metronome.bpm)`
+  — `setReference` seeds a synthetic locked series #1, so measured taps
+  are deviations vs the clicked tempo.
+- **Tap-to-set**: `createTempoTapRoll` (mode.js) reuses `computeBpm`
+  unchanged; "apply after 3 taps"; expires via the 200 ms poll like a
+  series; the running engine re-schedules live (beat-clock semantics —
+  committed beats play, the new interval applies within ~0.12 s).
+- **Visual modes**: see js/visuals.js for the contract. To add one (e.g.
+  'pulse'): implement `create(el, {reducedMotion}) → {show(beat),reset()}`,
+  register in `VISUAL_MODES` there AND in `VISUAL_MODE_NAMES`
+  (js/settings.js); optionally a selector UI next to volume/mute.
+- **Pedal mapping per mode** lives in main.js's keydown router (see
+  README table). Up/Down deliberately use auto-repeat; tap actions
+  deliberately do not. Keep the asymmetry.
+- **Screen taps dispatch on release, swipe to switch modes**: bindModeSwipe
+  (main.js) synthesizes screen taps with their pointerdown timestamp on
+  pointerup, and switches modes on ≥48 px horizontal-dominant travel
+  (finger left → Metronome, finger right → Tap). Keyboard/pedal taps
+  bypass all of this (immediate). Do not "optimize" taps back to
+  pointerdown dispatch — swipes would machine-gun phantom taps; do not
+  shrink the threshold below finger-drag wiggle.
 
-1. **New module `js/metronome.js`** — `createMetronome({ bpm })` with
-   `start/stop/setBpm/setBpmRelative(delta)`. Sound via a tiny WebAudio
-   oscillator click (created lazily on first user gesture; iOS requires
-   that), blink via a DOM class toggle driven by `requestAnimationFrame` or
-   audio-scheduler look-ahead — never with `setInterval`-drift-prone math.
-   Keep it pure of DOM beyond the element it's handed, and unit-test its
-   scheduling math (interval = `60_000 / bpm` ms).
-2. **Reuse, don't fork**: tempo.js stays untouched. The metronome reads a
-   BPM either from a number input or by tapping (call `computeBpm` directly
-   if you need tap-to-set without series semantics).
-3. **Navigation**: add a mode switch (e.g. two tabs in the header:
-   Tempo / Metronome) that toggles section visibility in `main.js`; keep
-   the pedal/router mapping — e.g. ArrowUp/ArrowDown adjust metronome BPM
-   only while the metronome tab is active.
-4. **Settings**: store metronome options under a new versioned key via the
-   same parse/clamp pattern (e.g. `parseMetronomeSettings`), not inside the
-   tempo settings object.
-5. **Update**: this file's map, README usage section, CHANGELOG.
+## Future: setlists (documented, NOT implemented — do not add until asked)
+
+Planned feature: a list of songs (name, BPM, optional key) the user
+steps through in Metronome mode ("next song" via pedal).
+
+- **Data model**: `[{ id, name, bpm, key?, notes? }]`, persisted under a
+  THIRD versioned key `tap-tempo-v2:setlist:v1` inside settings.js with
+  its own `parseSetlist()` (same sanitize pattern). Editable in a new
+  Settings tab or an inline editor on the metronome stage.
+- **State**: `setlist` + `currentSongId` live in mode.js as pure state
+  helpers (like the handoff math) so stepping stays unit-testable;
+  main.js only routes.
+- **Hooks that already exist**: `loadSong(song)` = `metronome.setBpm(song.bpm)`
+  (+ optionally `engine.setReference(song.bpm)` for tap mode); the
+  metronome stage has the slot for a song-name row under the beat dots.
+- **Pedal**: reserve a gesture for "next song" (e.g. long-press Left
+  Arrow, or Down-hold in a future mapping) — document the choice in the
+  README table when implemented. Do not silently reuse an existing mode
+  action.
 
 ## Things to avoid (checklist before you commit)
 

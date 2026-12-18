@@ -5,6 +5,50 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/); the
 project uses [SemVer](https://semver.org/). Series/measurement data is
 intentionally never persisted; only Settings are.
 
+## [0.3.0] — 2026-12-18
+
+### Added
+
+- **Swipe to switch modes**: horizontal swipe on either main surface —
+  finger left → Metronome, finger right → Tap (Metronome is the "right
+  page"). Screen taps now dispatch on release but keep their pointerdown
+  timestamp, so tempo timing is unaffected (pedal/keyboard taps remain
+  immediate).
+- **Metronome mode** (header tabs: Tap | Metronome) sharing one tempo
+  notion:
+  - Tap → Metronome loads the measured reference BPM (else the last
+    metronome tempo, else 120) — `metronomeBpmOnSwitch` (tested).
+  - Metronome → Tap resets the series and seeds the metronome BPM as the
+    reference (series 1) via the new `engine.setReference()` — later
+    taps are measured against the clicked tempo (tested).
+  - Pedal/keys per mode: Right Arrow = tap-to-set (rolling last-8 +
+    outlier filter, applies from the 3rd tap, live while playing), Left
+    Arrow = start, or stop-and-return-to-Tap while playing, Up/Down =
+    ±1 BPM (auto-repeat).
+- **Metronome engine + visuals**: lookahead scheduler on the Web Audio
+  clock (25 ms loop, 0.12 s window; 2 s when hidden) — never
+  setInterval-timed beats; synthesized oscillator clicks (beat 1
+  accented); AudioContext unlocked on first gesture with a hint when
+  blocked; fullscreen flash synced to the audio clock via rAF (beat 1
+  red, beats 2–4 white, dots indicator, prefers-reduced-motion honored);
+  visual modes behind a registerable interface.
+- **Metronome controls**: tap-to-set surface, ▶/■ start/stop, number
+  input, −/+ buttons with long-press repeat (30–200 BPM clamped),
+  volume slider + mute (mute = visual only). BPM, volume and mute
+  persist under a separate versioned localStorage key.
+- **Tests**: shared harness; 23 new metronome-suite tests (55 total):
+  clamping, both mode handoffs, tap roll (apply-after-3, outliers,
+  expiry), beat-clock math (spacing, bar wrap, live tempo change with a
+  running stream, restart semantics), `parseMetronomeSettings`.
+
+### Changed
+
+- AGENTS.md: architecture map with the new modules and both data-flow
+  paths, audio-timing conventions, per-edge audio notes, and a
+  "Future: setlists" design section (documented only, not implemented).
+- README: per-mode pedal/keys table, metronome usage + iOS Silent mode
+  audio note.
+
 ## [0.2.0] — 2026-12-18
 
 ### Added
@@ -51,6 +95,12 @@ intentionally never persisted; only Settings are.
   `display: flex` overrode the UA's hidden-dialog rule), covering the UI
   with an empty panel and a ✕ Close button. Closed dialogs are now
   explicitly `display: none`.
+- Mode-switch swipes never fired on touch devices: the browser claimed
+  the horizontal pan under `touch-action: manipulation` and cancelled the
+  pointer mid-gesture (`pointercancel`). The gesture surfaces now own all
+  touch actions (`touch-action: none`), and bindModeSwipe gained an
+  explicit dead-zone verdict (tiny travel = tap candidate, vertical drag
+  = ignored, ≥48 px horizontal = mode switch).
 
 ## [0.1.0] — 2026-12-18
 

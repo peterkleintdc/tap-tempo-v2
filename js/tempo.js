@@ -194,6 +194,21 @@ export function createTempoEngine({
   }
 
   /**
+   * Metronome → Tap handoff: seed a SYNTHETIC locked reference series with
+   * the given BPM. After this, measured taps are deviations vs that number
+   * exactly as if a human had tapped it (state: phase 'locked', series 1).
+   * Returns false for nonsense input instead of corrupting the state.
+   */
+  function setReference(bpm) {
+    const rounded = Math.round(Number(bpm));
+    if (!Number.isFinite(rounded) || rounded <= 0) return false;
+    taps = [];
+    series = [{ n: 1, bpm: rounded, deviation: null }];
+    phase = 'locked';
+    return true;
+  }
+
+  /**
    * Snapshot of the current state for rendering / testing.
    * Returns fresh objects so callers cannot mutate engine internals.
    */
@@ -221,5 +236,5 @@ export function createTempoEngine({
     };
   }
 
-  return { tap, tick, reset, applySettings, getState };
+  return { tap, tick, reset, setReference, applySettings, getState };
 }

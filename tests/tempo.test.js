@@ -1,6 +1,6 @@
 /**
  * Pure-function tests for the tempo logic. Zero dependencies by design —
- * the harness below is ~40 lines and runs in both environments:
+ * the shared harness (tests/harness.js) is ~50 lines and runs everywhere:
  *
  *   node tests/tempo.test.js      (root package.json sets "type": "module")
  *   open tests/tests.html in a browser
@@ -10,6 +10,7 @@
  * by hand. UI/DOM code is exercised manually in the browser.
  */
 
+import { test, assert, assertClose, report } from './harness.js';
 import {
   median,
   computeBpm,
@@ -17,31 +18,6 @@ import {
   createTempoEngine,
 } from '../js/tempo.js';
 import { parseSettings, DEFAULT_SETTINGS } from '../js/settings.js';
-
-/* ---------------- tiny test harness ---------------- */
-
-let passed = 0;
-const failures = [];
-
-function test(name, fn) {
-  try {
-    fn();
-    passed += 1;
-  } catch (error) {
-    failures.push(`${name}\n    ${error.message}`);
-  }
-}
-
-function assert(condition, message) {
-  if (!condition) throw new Error(message ?? 'assertion failed');
-}
-
-function assertClose(actual, expected, tolerance = 0.01, label = '') {
-  assert(
-    Math.abs(actual - expected) <= tolerance,
-    `${label}expected ~${expected} (±${tolerance}), got ${actual}`,
-  );
-}
 
 /* ---------------- median ---------------- */
 
@@ -223,6 +199,38 @@ test('engine: rates are derived from current settings, not frozen', () => {
   assert(engine.getState().series[1].rating === 'green');
 });
 
+/* ---------------- engine: metronome handoff (setReference) ---------------- */
+
+test('engine: setReference seeds a synthetic locked reference series', () => {
+  const engine = createTempoEngine({ timeoutMs: 1000 });
+  assert(engine.setReference(115) === true);
+  const s = engine.getState();
+  assert(s.phase === 'locked');
+  assert(s.referenceBpm === 115);
+  assert(s.series.length === 1);
+  assert(s.series[0].n === 1 && s.series[0].bpm === 115 && s.series[0].deviation === null);
+});
+
+test('engine: setReference rejects nonsense without corrupting state', () => {
+  const engine = createTempoEngine({ timeoutMs: 1000 });
+  engine.setReference(115);
+  assert(engine.setReference(-5) === false);
+  assert(engine.setReference(Number.NaN) === false);
+  const s = engine.getState();
+  assert(s.series.length === 1 && s.referenceBpm === 115);
+});
+
+test('engine: tapping after setReference measures deviations vs the seeded BPM', () => {
+  const engine = createTempoEngine({ timeoutMs: 1000 });
+  engine.setReference(115);
+  [3000, 3500, 4000].forEach((t) => engine.tap(t)); // 120 BPM measured
+  engine.tick(5000);
+  const s = engine.getState();
+  assert(s.series.length === 2);
+  assert(s.series[1].deviation === 5); // 120 vs 115
+  assert(s.series[1].rating === 'yellow'); // |5| ≤ yellow(5)
+});
+
 /* ---------------- live deviation of the in-progress series ---------------- */
 
 test('engine: liveDeviation tracks the series in progress vs the reference', () => {
@@ -272,22 +280,4 @@ test('parseSettings: fractional timeouts are rounded to whole ms', () => {
 
 /* ---------------- report ---------------- */
 
-if (typeof document === 'undefined') {
-  // Node: exit non-zero on failure so it can gate scripts/CI later.
-  for (const failure of failures) console.error(`FAIL  ${failure}`);
-  console.log(`\n${passed} passed, ${failures.length} failed`);
-  if (failures.length > 0) process.exitCode = 1;
-} else {
-  // Browser: render results into tests.html.
-  const root = document.getElementById('results');
-  const summary = document.createElement('h1');
-  summary.textContent = failures.length === 0
-    ? `All ${passed} tests passed ✔`
-    : `${failures.length} of ${passed + failures.length} tests failed ✘`;
-  root.appendChild(summary);
-  for (const failure of failures) {
-    const item = document.createElement('pre');
-    item.textContent = `FAIL  ${failure}`;
-    root.appendChild(item);
-  }
-}
+report('tempo logic');
