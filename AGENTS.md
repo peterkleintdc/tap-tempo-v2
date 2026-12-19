@@ -88,6 +88,14 @@ js/
                       settings, metronome settings, keys:v2, pedalbehavior,
                       onboarding:v1) each with their own strict parse/clamp
                       functions (storage is untrusted input).
+  input.js            Focus rules for the gesture surfaces: release a
+                      still-focused editor on a deliberate tap outside it
+                      (releaseEditorFocus). WHY: the surfaces'
+                      preventDefault()-ed pointerdown has no derived
+                      mousedown, so Chrome Android never blurs the BPM
+                      field — the hidden keyboard then resurfaces on the
+                      next tap instead of registering the tap. Pure and
+                      headless-tested (tests/input-focus.test.js).
   onboarding.js       Interactive introduction (guided tour). The ONLY
                       module that knows Driver.js (pinned 1.14.0, lazy
                       dynamic import + stylesheet from jsDelivr, same

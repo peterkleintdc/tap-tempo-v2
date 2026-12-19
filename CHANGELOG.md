@@ -5,6 +5,28 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/); the
 project uses [SemVer](https://semver.org/). Series/measurement data is
 intentionally never persisted; only Settings are.
 
+## [0.7.1] — 2026-12-19
+
+### Fixed
+
+- **Chrome on Android: tapping the metronome stage after editing the BPM
+  re-opens the numeric keyboard instead of registering the tap.** Root
+  cause: the stage surfaces preventDefault() their pointerdown (swipe
+  disambiguation, double-tap-zoom suppression) — a canceled pointerdown
+  has no derived mousedown, and Chrome moves focus (including the blur of
+  a focused editable) only on mousedown. An edit committed via Enter/Go
+  therefore STAYED focused after the keyboard was dismissed with Back,
+  and the next stage tap resurfaced the hidden keyboard for the still
+  focused field. Fixed in two places (behavior unchanged on desktop and
+  for pedals): the input is released as soon as Enter/Go commits
+  (change → blur), and a deliberate tap on either gesture surface
+  (metronome stage / tap zone) releases a focused editor first — blur
+  fires any pending change, so an in-progress edit is committed, not
+  discarded, before the tap registers. New pure helper `js/input.js`
+  (`releaseEditorFocus`) + `tests/input-focus.test.js`; nothing else
+  touched (tap math, ±/start/stop, pedal mappings, onboarding content
+  unchanged).
+
 ## [0.7.0] — 2026-12-19
 
 ### Added

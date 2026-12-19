@@ -44,6 +44,7 @@ import {
   freshTapBpm,
 } from './mode.js';
 import { createVisual } from './visuals.js';
+import { releaseEditorFocus } from './input.js';
 import {
   DEFAULT_KEYS,
   KEY_VIEWS,
@@ -303,6 +304,11 @@ function bindModeSwipe(surface, onTap) {
     if (!event.isPrimary || gesture) return;
     // preventDefault stops double-tap zoom / scrolling / text selection.
     event.preventDefault();
+    // preventDefault also suppresses the focus-changing mousedown, so a
+    // BPM edit the keyboard was dismissed from stays FOCUSED — and Chrome
+    // Android then resurfaces the hidden keyboard on this very tap instead
+    // of registering it. Commit + release the edit first (see input.js):
+    releaseEditorFocus(document.activeElement, surface);
     gesture = {
       pointerId: event.pointerId,
       x: event.clientX,
@@ -538,6 +544,11 @@ for (const button of [els.metroPlay, els.metroMute]) {
 els.metroBpmInput.addEventListener('change', () => {
   // Clamps through applyMetroBpm → parseSettings-equivalent for the range.
   applyMetroBpm(clampBpm(els.metroBpmInput.value));
+  // Enter/Go commits but LEAVES focus: with the keyboard hidden (Back) a
+  // still-focused editor is exactly what makes Chrome Android re-open it
+  // on the next stage tap instead of registering the tap. Release here so
+  // "Enter → keyboard closes → tap the stage" is the normal flow.
+  els.metroBpmInput.blur();
 });
 els.metroBpmInput.addEventListener('blur', () => updateMetroBpmDisplay());
 

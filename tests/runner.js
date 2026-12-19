@@ -5,3 +5,4 @@
 import './tempo.test.js';
 import './metronome.test.js';
 import './onboarding.test.js';
+import './input-focus.test.js';
