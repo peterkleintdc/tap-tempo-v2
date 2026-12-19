@@ -152,11 +152,15 @@
     .bpm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     @media (max-width: 460px) { .bpm-grid { grid-template-columns: 1fr; } }
     .bpm-card { margin: 0; }
+    .bpm-card.primary { border-color: var(--green); }
     .bpm {
       font-size: clamp(52px, 14vw, 104px);
       font-weight: 700;
       line-height: 1.05;
       font-variant-numeric: tabular-nums;
+    }
+    .bpm-sm {
+      font-size: clamp(34px, 9vw, 64px);
     }
     .alias {
       margin-top: 6px;
@@ -347,6 +351,14 @@
         <span id="diag-ctx" class="mono">—</span>
       </div>
       <div class="diag-row">
+        <span class="diag-k">Latens</span>
+        <span id="diag-latency" class="mono">—</span>
+      </div>
+      <div class="diag-row">
+        <span class="diag-k">Graf</span>
+        <span id="diag-graph" class="mono">—</span>
+      </div>
+      <div class="diag-row">
         <span class="diag-k">Mikrofon</span>
         <span id="diag-track" class="mono">— (öppna för settings)</span>
       </div>
@@ -361,15 +373,25 @@
     </section>
 
     <div class="bpm-grid">
-      <section class="card bpm-card">
-        <h2>Auto (mikrofon)</h2>
+      <section class="card bpm-card" id="card-auto">
+        <h2>Auto (biblioteket)</h2>
         <div id="auto-bpm" class="bpm">—</div>
         <div id="confidence" class="muted small">Säkerhet: —</div>
       </section>
-      <section class="card bpm-card">
+      <section class="card bpm-card" id="card-tap">
         <h2>Tapp (du)</h2>
         <div id="tap-bpm" class="bpm">—</div>
         <div id="tap-alias" class="alias" hidden></div>
+      </section>
+      <section class="card bpm-card" id="card-kick">
+        <h2>E: Kick-klocka</h2>
+        <div id="kick-bpm" class="bpm bpm-sm">—</div>
+        <div id="kick-sub" class="muted small">kick-tidsstämplar · median av 12 intervall</div>
+      </section>
+      <section class="card bpm-card" id="card-scaled">
+        <h2>F: Skalad</h2>
+        <div id="scaled-bpm" class="bpm bpm-sm">—</div>
+        <div id="scaled-sub" class="muted small">bibliotekets BPM × klockkvot</div>
       </section>
     </div>
 
@@ -388,7 +410,7 @@
         <button id="ref-clear" class="btn btn-ghost" type="button">Rensa</button>
       </div>
       <div class="dev-row">
-        <span>Avvikelse: <strong id="deviation">—</strong></span>
+        <span><span id="dev-label">Avvikelse</span>: <strong id="deviation">—</strong></span>
         <span id="classification" class="chip" hidden></span>
       </div>
     </section>
@@ -411,8 +433,10 @@
         <option value="B">B — liveInput (samma som A; A har alltid liveInput — kontroll)</option>
         <option value="C">C — AudioContext.sampleRate = mikrofonens frekvens</option>
         <option value="D">D — AudioContext.sampleRate = 48000</option>
+        <option value="E">E — kick-klocka: BPM ur kick-tidsstämplar (performance.now + medianfönster)</option>
+        <option value="F">F — skalad: bibliotekets BPM × uppmätt klockkvot</option>
       </select>
-      <p class="small muted">Läget gäller nästa Start (byt inte under pågående session). Kör ett läge i taget, Stoppa mellan varje. Kalibrera mot exakta klick: kör <a href="./click.html">click.html</a> på en annan enhet (120,0 BPM facit) och låt iPaden analysera ljudet.</p>
+      <p class="small muted">Läget gäller nästa Start (byt inte under pågående session). Kör ett läge i taget, Stoppa mellan varje. E och F kör samma uppsättning som A — de byter bara vilken BPM som är primär (avvikelse/klassificering räknas på den). Kick- och skalad-BPM mäts i alla lägen. Kalibrera mot exakta klick/ton: <a href="./click.html">click.html</a> på en annan enhet.</p>
     </section>
 
     <div class="controls">

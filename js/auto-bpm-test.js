@@ -30,6 +30,13 @@ const LIB_URL = 'https://cdn.jsdelivr.net/npm/realtime-bpm-analyzer@6.3.1/dist/i
 /** Tap window identical to the main app's engine defaults (see tempo.js). */
 const TAP_OPTIONS = { windowIntervals: 8, outlierRatio: 0.3 };
 
+/**
+ * Kick-clock window (mode E): median over the last 12 kick intervals, same
+ * pure maths (computeBpm) and outlier ratio as the tap path — per spec
+ * 8–16 intervals; 12 sits in the middle.
+ */
+const KICK_OPTIONS = { windowIntervals: 12, outlierRatio: 0.3 };
+
 /** Classification per spec: Rätt ±2, Nära ±5, then half/double aliases, else Fel. */
 const RIGHT_TOLERANCE = 2;
 const NEAR_TOLERANCE = 5;
@@ -124,12 +131,14 @@ const counterModuleUrl = URL.createObjectURL(
   new Blob([SAMPLE_COUNTER_WORKLET], { type: 'application/javascript' }));
 
 const CSV_COLUMNS = [
-  'timestamp', 'session', 'mode', 'ctx_rate', 'track_rate',
-  'elapsed_s', 'status', 'reason',
-  'bpm', 'bpm_exact', 'confidence', 'candidates', 'kicks_5s',
-  'clock_q', 'ctx_time_ratio', 'audio_time_ratio', 'tone_hz',
+  'timestamp', 'session', 'mode',
+  'bpm', 'bpm_exact', 'confidence', 'candidates',
   'ref_bpm', 'dev_bpm', 'classification',
-  'tap_bpm', 'tap_vs_auto', 'note',
+  'tap_bpm', 'kick_bpm', 'scaled_bpm',
+  'clock_q', 'kicks_5s',
+  'ctx_time_ratio', 'audio_time_ratio', 'tone_hz',
+  'ctx_rate', 'track_rate', 'base_latency', 'output_latency',
+  'elapsed_s', 'status', 'reason', 'tap_vs_auto', 'note',
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -148,6 +157,8 @@ const ui = {
   diagCtx: $('diag-ctx'),
   diagTrack: $('diag-track'),
   diagLiveInput: $('diag-liveinput'),
+  diagLatency: $('diag-latency'),
+  diagGraph: $('diag-graph'),
   diagUa: $('diag-ua'),
   progressBar: $('progress-bar'),
   elapsed: $('elapsed'),
@@ -157,12 +168,20 @@ const ui = {
   activityValue: $('activity-value'),
   autoBpm: $('auto-bpm'),
   confidence: $('confidence'),
+  cardAuto: $('card-auto'),
+  cardKick: $('card-kick'),
+  cardScaled: $('card-scaled'),
+  kickBpm: $('kick-bpm'),
+  kickSub: $('kick-sub'),
+  scaledBpm: $('scaled-bpm'),
+  scaledSub: $('scaled-sub'),
   tapBpm: $('tap-bpm'),
   tapAlias: $('tap-alias'),
   candidates: $('candidates'),
   refBpm: $('ref-bpm'),
   refClear: $('ref-clear'),
   deviation: $('deviation'),
+  devLabel: $('dev-label'),
   classification: $('classification'),
   tapButton: $('tap-button'),
   tapReset: $('tap-reset'),
@@ -205,6 +224,9 @@ const state = {
   progress: 0,
   reading: null,  // last reading { bpm, bpmExact, confidence, candidates, engine }
   taps: [],
+  kickStamps: [],      // performance.now() receipt stamps of each kick (mode E)
+  lastKickBpm: null,   // median-computed BPM from those stamps
+  lastScaledBpm: null, // library bpm × measured klockkvot (mode F)
   logs: [],
 };
 
@@ -308,19 +330,60 @@ function renderReading() {
   }
   renderDeviation();
   renderTap();
+  renderScaledCard();
+}
+
+/** Mode E card: BPM built from kick receipt stamps (wall clock, median). */
+function renderKickCard() {
+  ui.kickBpm.textContent = state.lastKickBpm == null ? '—' : state.lastKickBpm.toFixed(1);
+  const stamps = state.kickStamps.length;
+  ui.kickSub.textContent = stamps < 3
+    ? `att samla kicks (${stamps})…`
+    : `median av ${Math.min(stamps - 1, KICK_OPTIONS.windowIntervals)} kickintervall`;
+}
+
+/** Mode F card: library BPM scaled by the measured clock quotient. */
+function renderScaledCard() {
+  const bpm = state.reading?.bpm;
+  const q = state.clock.quotientTotal;
+  if (bpm != null && q != null) {
+    state.lastScaledBpm = Math.round(bpm * q * 10) / 10;
+    ui.scaledBpm.textContent = state.lastScaledBpm.toFixed(1);
+    ui.scaledSub.textContent = `${bpm} × ${q.toFixed(3)}`;
+  } else {
+    state.lastScaledBpm = null;
+    ui.scaledBpm.textContent = '—';
+    ui.scaledSub.textContent = q == null ? 'väntar på klockkvot…' : 'bibliotekets BPM × klockkvot';
+  }
+}
+
+/** Accent the card that is the current mode's primary BPM source. */
+function renderBpmCards() {
+  ui.cardAuto.classList.toggle('primary', ['A', 'B', 'C', 'D'].includes(state.mode));
+  ui.cardKick.classList.toggle('primary', state.mode === 'E');
+  ui.cardScaled.classList.toggle('primary', state.mode === 'F');
+}
+
+/** The BPM the active mode considers primary (drives deviation/CSV grade). */
+function activePrimaryBpm() {
+  if (state.mode === 'E') return state.lastKickBpm;
+  if (state.mode === 'F') return state.lastScaledBpm;
+  return state.reading?.bpm ?? null;
 }
 
 function renderDeviation() {
-  const reading = state.reading;
   const ref = parseRef();
-  if (!reading || reading.bpm == null || ref == null) {
+  const primary = activePrimaryBpm();
+  ui.devLabel.textContent =
+    `Avvikelse (läge ${state.mode}${state.mode === 'E' ? ', kick' : state.mode === 'F' ? ', skalad' : ''})`;
+  if (primary == null || ref == null) {
     ui.deviation.textContent = '—';
     ui.classification.hidden = true;
     return;
   }
-  const dev = reading.bpm - ref;
+  const dev = Math.round((primary - ref) * 10) / 10;
   ui.deviation.textContent = `${dev > 0 ? '+' : ''}${dev} BPM`;
-  const value = classify(reading.bpm, ref);
+  const value = classify(primary, ref);
   ui.classification.hidden = false;
   ui.classification.textContent = value ?? '';
   ui.classification.className = `chip ${classificationClass(value) ?? ''}`.trim();
@@ -496,6 +559,14 @@ function renderDiagnosis() {
     `EC=${fmt(s.echoCancellation)} · NS=${fmt(s.noiseSuppression)} · AGC=${fmt(s.autoGainControl)}` +
     (d.sampleRateOptionApplied === false && d.trackRate == null ? ' · getSettings gav ingen sampleRate' : '');
   ui.diagLiveInput.textContent = 'ja — createRealtimeBpmAnalyzer(ctx, { liveInput: track })';
+  ui.diagLatency.textContent =
+    `baseLatency=${d.baseLatency == null ? '—' : d.baseLatency.toFixed(4)} s · ` +
+    `outputLatency=${d.outputLatency == null ? '—' : d.outputLatency.toFixed(4)} s`;
+  // Everything is AudioWorklet on this page: the library's processor and the
+  // sample counter both are, and no ScriptProcessorNode exists anywhere.
+  ui.diagGraph.textContent =
+    `mic → ${d.analyzerNode} (liveInput) + ${d.counterNode} · ` +
+    'ScriptProcessorNode: nej (allt är AudioWorklet)';
   if (!state.clock.workletOk) {
     ui.diagClock.textContent = 'ej tillgänglig (sample-räknarens worklet kunde inte startas)';
   }
@@ -539,6 +610,10 @@ function resetSessionDisplay() {
   ui.diagCtxtime.textContent = '—';
   ui.diagAudiotime.textContent = '—';
   ui.diagTone.textContent = '—';
+  ui.kickBpm.textContent = '—';
+  ui.kickSub.textContent = 'kick-tidsstämplar · median av 12 intervall';
+  ui.scaledBpm.textContent = '—';
+  ui.scaledSub.textContent = 'bibliotekets BPM × klockkvot';
 }
 
 /* ------------------------------------------------------------------- log */
@@ -560,6 +635,8 @@ function appendLogRow(row) {
   const bits = [];
   if (row.candidates) bits.push(`kandidater: ${row.candidates}`);
   bits.push(`kickar/5s: ${row.kicks_5s}`);
+  if (row.kick_bpm) bits.push(`kickbpm: ${row.kick_bpm}`);
+  if (row.scaled_bpm) bits.push(`skalad: ${row.scaled_bpm} (kvot ${row.clock_q})`);
   if (row.reason) bits.push(`orsak: ${row.reason}`);
   if (row.tap_bpm) bits.push(`tapp: ${row.tap_bpm}${row.tap_vs_auto ? ` (${row.tap_vs_auto})` : ''}`);
   if (row.note) bits.push(`“${row.note}”`);
@@ -621,29 +698,39 @@ function logReading(reading) {
   // Recording the kick rate next to each reading helps tell "locked on a
   // weak but real pulse" apart from "locked on room noise".
   const kicks = recentKicks().length;
+  // Scaled BPM is computed here, not in the render pass: the row must carry
+  // the quotient that belongs to THIS reading, not the previous one.
+  const q = state.clock.quotientTotal;
+  const scaled = auto != null && q != null ? Math.round(auto * q * 10) / 10 : null;
+
+  const primary = activePrimaryBpm();
 
   appendLogRow({
     timestamp: new Date().toISOString(),
     session: state.session,
     mode: state.mode,
-    ctx_rate: state.diagnosis?.ctxRate ?? '',
-    track_rate: state.diagnosis?.trackRate ?? '',
-    elapsed_s: elapsedS,
-    status: state.status,
-    reason: state.reason,
     bpm: auto ?? '',
     bpm_exact: reading?.bpmExact == null ? '' : Number(reading.bpmExact).toFixed(2),
     confidence: reading?.confidence == null ? '' : Number(reading.confidence).toFixed(3),
     candidates,
-    kicks_5s: kicks,
+    ref_bpm: ref ?? '',
+    dev_bpm: primary != null && ref != null ? (primary - ref).toFixed(1) : '',
+    classification: primary != null && ref != null ? (classify(primary, ref) ?? '') : '',
+    tap_bpm: tap != null ? tap.toFixed(1) : '',
+    kick_bpm: state.lastKickBpm != null ? state.lastKickBpm.toFixed(1) : '',
+    scaled_bpm: scaled != null ? scaled.toFixed(1) : '',
     clock_q: state.clock.quotientTotal == null ? '' : state.clock.quotientTotal.toFixed(3),
+    kicks_5s: kicks,
     ctx_time_ratio: state.chain.ctxRatio == null ? '' : state.chain.ctxRatio.toFixed(3),
     audio_time_ratio: state.chain.audioRatio == null ? '' : state.chain.audioRatio.toFixed(3),
     tone_hz: state.chain.toneEma == null ? '' : Math.round(state.chain.toneEma),
-    ref_bpm: ref ?? '',
-    dev_bpm: auto != null && ref != null ? (auto - ref).toFixed(1) : '',
-    classification: auto != null && ref != null ? (classify(auto, ref) ?? '') : '',
-    tap_bpm: tap != null ? tap.toFixed(1) : '',
+    ctx_rate: state.diagnosis?.ctxRate ?? '',
+    track_rate: state.diagnosis?.trackRate ?? '',
+    base_latency: state.diagnosis?.baseLatency == null ? '' : state.diagnosis.baseLatency.toFixed(4),
+    output_latency: state.diagnosis?.outputLatency == null ? '' : state.diagnosis.outputLatency.toFixed(4),
+    elapsed_s: elapsedS,
+    status: state.status,
+    reason: state.reason,
     tap_vs_auto: alias,
     note: ui.note.value.trim(),
   });
@@ -820,12 +907,23 @@ async function startListening() {
       renderReading();
     });
     // Kicks = the analyzer's own report of every beat it hears; they drive
-    // the activity meter (see the constants block for why not an AnalyserNode).
+    // the activity meter, and their RECEIPT stamps (performance.now) drive
+    // the mode-E kick clock: BPM from the median of the last kick intervals
+    // via the same pure computeBpm the tap path uses. Receipt-stamping means
+    // wall clock ONLY — the analyzer's internal audio time is deliberately
+    // bypassed, which is exactly what makes E a control for ipad delivery.
     analyzer.on('kick', ({ contextTime, strength }) => {
       state.kicks.push(contextTime);
       // Window only holds the last few seconds — keep the array small.
       if (state.kicks.length > 200) state.kicks.splice(0, 100);
       state.lastKickStrength = typeof strength === 'number' ? strength : null;
+      state.kickStamps.push(performance.now());
+      if (state.kickStamps.length > KICK_OPTIONS.windowIntervals + 1) {
+        state.kickStamps.shift();
+      }
+      const raw = computeBpm(state.kickStamps, KICK_OPTIONS);
+      state.lastKickBpm = raw == null ? null : Math.round(raw * 10) / 10;
+      renderKickCard();
     });
     analyzer.on('statechange', ({ to, reason }) => {
       state.status = to.status;
@@ -868,6 +966,10 @@ async function startListening() {
     state.kicks = [];
     state.lastKickStrength = null;
     state.readingTimes = [];
+    state.kickStamps = [];
+    state.lastKickBpm = null;
+    state.lastScaledBpm = null;
+    renderBpmCards();
     state.diagnosis = {
       mode: state.mode,
       ctxRate: audioContext.sampleRate,
@@ -875,6 +977,10 @@ async function startListening() {
       trackSettings,
       liveInput: true,
       sampleRateOptionApplied,
+      baseLatency: typeof audioContext.baseLatency === 'number' ? audioContext.baseLatency : null,
+      outputLatency: typeof audioContext.outputLatency === 'number' ? audioContext.outputLatency : null,
+      analyzerNode: analyzer.input?.constructor?.name ?? '—',
+      counterNode: state.clock.workletOk ? 'AudioWorkletNode (sample-counter)' : 'ej startad',
     };
     state.clock = { startPerf: null, lastPost: null, totalSamples: 0,
                     quotient: null, quotientTotal: null,
@@ -924,13 +1030,21 @@ function registerTap(now) {
 
 /** Keep the active mode chip + diagnosis row in sync with the select. */
 function renderModeChip() {
-  const mode = ui.modeSelect.disabled ? state.mode : ui.modeSelect.value;
+  // While stopped the select IS the mode (it applies at the next start and
+  // is locked during a run) — state.mode follows it so card accents and the
+  // deviation label preview E/F before Start too.
+  if (!ui.modeSelect.disabled) state.mode = ui.modeSelect.value;
+  const mode = state.mode;
   ui.modeChip.textContent = `Läge ${mode}`;
+  renderBpmCards();
   if (!state.running && !state.settingUp) {
     ui.diagMode.textContent =
       `läge ${mode} valt — gäller nästa Start` +
-      (mode === 'B' ? ' (identiskt med A: liveInput är alltid aktiv)' : '');
+      (mode === 'B' ? ' (identiskt med A: liveInput är alltid aktiv)' : '') +
+      (mode === 'E' ? ' (BPM räknas ur kick-tidsstämplar, finnas vid sidan av bibliotekets)' : '') +
+      (mode === 'F' ? ' (skalad BPM = bibliotekets × klockkvot, bredvid råvärden)' : '');
   }
+  renderDeviation();
 }
 
 /* ------------------------------------------------------------------ wiring */

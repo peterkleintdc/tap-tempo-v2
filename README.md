@@ -270,6 +270,12 @@ logged per CSV row in `mode`):
 | **B** | identical to A | control: confirms on-device that A really runs with liveInput |
 | **C** | AudioContext created with the mic track's reported sampleRate | removes WebKit resampling from the equation |
 | **D** | AudioContext created at 48000 | fixed-rate comparison |
+| **E** | same capture as A, plus a **kick clock**: every `kick` event is stamped with `performance.now()` on receipt, BPM = median of the last 12 kick intervals (same `computeBpm`/outlier math as the tap path) | wall-clock-only tempo — bypasses the analyzer's audio time entirely; if E ≈ 120 while the library reads 126, the beats are real and the analyzer's time base is wrong |
+| **F** | same capture as A, plus **scaled BPM** = library BPM × measured klockkvot | tests whether the error is proportional to the delivery deficit |
+
+E-BPM and scaled-BPM are computed and shown in **all** modes (two extra
+cards under the big pair); E/F only make one of them the *primary* (the
+deviation/classification row and the CSV grade follow the primary).
 
 iPad measurements so far: ctx_rate = track_rate = 48000 in every mode and
 126 BPM in every mode — hence the time chain, not more context-rate variants.
@@ -298,21 +304,21 @@ row per automatic reading (≈ every 0.5 s while playing):
 | --- | --- |
 | `timestamp` | wall-clock ISO timestamp of the row |
 | `session` | run number since page load (increments on each Start) |
-| `mode` | test mode used (A–D, see above) |
-| `ctx_rate` / `track_rate` | AudioContext.sampleRate and the mic track's reported sampleRate, Hz |
-| `elapsed_s` | seconds since that session started |
-| `status` / `reason` | engine status (`listening`/`settling`/`locked`/`stopped`) and the transition reason (e.g. `audio-lost`, `tempo-changed`) |
-| `bpm` / `bpm_exact` | reported tempo (integer) and the unrounded value |
-| `confidence` | library confidence 0–1 (blank when the library reports null, e.g. outside 90–180 BPM — a custom tempo range is deliberately not used, since it disables calibration) |
+| `mode` | test mode used (A–F, see above) |
+| `bpm` / `bpm_exact` / `confidence` | the library's tempo, unrounded tempo and confidence (blank when the library reports null, e.g. outside 90–180 BPM — a custom tempo range is deliberately not used, since it disables calibration) |
 | `candidates` | alternate tempos as `bpm:relation`, e.g. `61:half\|121:top` |
+| `ref_bpm` / `dev_bpm` / `classification` | entered reference, deviation and grade (Rätt/Nära/Halv/Dubbel/Fel) — graded on the *primary* BPM of the active mode: library in A–D, kick clock in E, scaled in F |
+| `tap_bpm` / `kick_bpm` / `scaled_bpm` | human tap tempo, mode-E kick-clock tempo (wall-clock stamps), library BPM × klockkvot |
+| `clock_q` | klockkvot: delivered samples ÷ (ctx.sampleRate × real time), ~1.00 right; the measured iPad defect is 0.85–0.87 |
 | `kicks_5s` | kicks the analyzer heard in the last 5 s — tells a weak-but-real pulse apart from noise |
-| `clock_q` | klockkvot: delivered samples ÷ (ctx.sampleRate × real time), ~1.00 right / 0.95 = audio arrives slow |
 | `ctx_time_ratio` | `AudioContext.currentTime` ÷ real time |
 | `audio_time_ratio` | the analyzer's own believed audio time ÷ real time (valid while readings flow) |
 | `tone_hz` | frequency measured over the last batch of delivered samples (use the click.html 1000 Hz tone) |
-| `ref_bpm` / `dev_bpm` | entered reference tempo and `bpm − ref` |
-| `classification` | Rätt (±2), Nära (±5), Halv takt, Dubbel takt or Fel — vs the reference |
-| `tap_bpm` / `tap_vs_auto` | your tapping tempo and the `auto≈2×tapp` / `auto≈½×tapp` flag |
+| `ctx_rate` / `track_rate` | AudioContext.sampleRate and the mic track's reported sampleRate, Hz |
+| `base_latency` / `output_latency` | `audioContext.baseLatency` / `.outputLatency` in s, when the platform reports them |
+| `elapsed_s` | seconds since that session started |
+| `status` / `reason` | engine status (`listening`/`settling`/`locked`/`stopped`) and the transition reason (e.g. `audio-lost`, `tempo-changed`) |
+| `tap_vs_auto` | the `auto≈2×tapp` / `auto≈½×tapp` flag |
 | `note` | whatever was typed in Anteckning at that moment |
 
 Ignore rows taken before anyone plays — they measure the room only.
