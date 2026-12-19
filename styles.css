@@ -699,9 +699,37 @@ body.immersive .immersive-exit {
   display: block;
 }
 
+/* ---------- Experiment link (discreet) ----------
+   Points at auto-bpm-test.html, a standalone micro-experiment page. Fixed
+   position = zero impact on the app grid; hidden whenever the tap zone is
+   in stage/full-screen use (manual immersive or auto phone-landscape). */
+.experiment-link {
+  position: fixed;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 5px);
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  z-index: 20;
+  font-size: 12px;
+  opacity: 0.5;
+}
+
+.experiment-link a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.experiment-link a:hover,
+.experiment-link a:focus-visible {
+  text-decoration: underline;
+}
+
+body.immersive .experiment-link {
+  display: none;
+}
+
 @media (orientation: landscape) and (max-height: 480px) {
   .app-header,
-  #history {
+  #history,
+  .experiment-link {
     display: none;
   }
 

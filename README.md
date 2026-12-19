@@ -200,6 +200,68 @@ npm test                       # = node tests/tempo.test.js + node tests/metrono
 
 or open `tests/tests.html` in the browser while the server is running.
 
+## Live BPM experiment (`auto-bpm-test.html`)
+
+A **standalone test page** (only reached via the small "Live BPM test" link,
+fixed in the bottom-right corner, hidden in full-screen mode) that measures
+how well the [`realtime-bpm-analyzer`](https://www.realtime-bpm-analyzer.com/guide/bpm-from-microphone)
+library finds a live band's tempo through a microphone in a rehearsal room.
+The app itself does not use the library — this page exists to evaluate it.
+
+- The library is pinned to **realtime-bpm-analyzer@6.3.1** (Apache-2.0) and
+  loaded as a single ESM file from jsDelivr — no build step. The npm ESM
+  build embeds its AudioWorklet processor internally, so a plain CDN import
+  works.
+- Everything runs **on-device**: no audio is uploaded or stored unless you
+  press *Ladda ner CSV* (the log then saves to a file, not a server).
+- Microphone runs with echo cancellation / noise suppression / auto gain
+  **off** (voice processing destroys drum transients) and is never played
+  back through the speakers (no feedback loop).
+
+### Running a session
+
+1. Serve the repo (`python3 -m http.server 8000`) and open the page — or, on
+   a phone, its URL on GitHub Pages (microphone access requires HTTPS).
+2. Optionally enter the song's known tempo under **Referens-BPM** and write
+   the conditions into **Anteckning** (e.g. *trummor + bas, nära trumset*).
+3. Press **▶ Starta lyssning** — mic + AudioContext start inside the click.
+   The page shows live BPM, confidence, candidate tempos with their half /
+   double relation, analyzer status (lyssnar → stabiliserar → låst), an
+   **activity** indicator (kicks + readings per second, driven by the
+   library's own `kick` event) and time-to-first-value /
+   time-to-first-lock. Expect the automatic lock after roughly 11–15 s of
+   playing (library default engine). If even the analyzer hears nothing
+   after ~15 s (too quiet / mic on the wrong input), a hint appears.
+4. Optionally tap along with the **TAPP** button or the right-arrow key: the
+   human tempo (same rolling-window math as the app) sits next to the
+   automatic one, flagged when auto ≈ 2× or ½× of your tapping.
+5. Press **⏹ Stoppa** — the microphone tracks are stopped and the
+   AudioContext closed (recording indicator goes away). Start again for a
+   new numbered session; the log keeps rows across sessions.
+6. **⬇ Ladda ner CSV** saves every automatic reading seen so far.
+
+### The CSV file
+
+UTF-8 with BOM, header row, comma-separated (fields quoted when needed), one
+row per automatic reading (≈ every 0.5 s while playing):
+
+| column | meaning |
+| --- | --- |
+| `timestamp` | wall-clock ISO timestamp of the row |
+| `session` | run number since page load (increments on each Start) |
+| `elapsed_s` | seconds since that session started |
+| `status` / `reason` | engine status (`listening`/`settling`/`locked`/`stopped`) and the transition reason (e.g. `audio-lost`, `tempo-changed`) |
+| `bpm` / `bpm_exact` | reported tempo (integer) and the unrounded value |
+| `confidence` | library confidence 0–1 (blank when the library reports null, e.g. outside 90–180 BPM — a custom tempo range is deliberately not used, since it disables calibration) |
+| `candidates` | alternate tempos as `bpm:relation`, e.g. `61:half\|121:top` |
+| `kicks_5s` | kicks the analyzer heard in the last 5 s — tells a weak-but-real pulse apart from noise |
+| `ref_bpm` / `dev_bpm` | entered reference tempo and `bpm − ref` |
+| `classification` | Rätt (±2), Nära (±5), Halv takt, Dubbel takt or Fel — vs the reference |
+| `tap_bpm` / `tap_vs_auto` | your tapping tempo and the `auto≈2×tapp` / `auto≈½×tapp` flag |
+| `note` | whatever was typed in Anteckning at that moment |
+
+Ignore rows taken before anyone plays — they measure the room only.
+
 ## Deploy (GitHub Pages)
 
 Everything needed lives in the repo root:
