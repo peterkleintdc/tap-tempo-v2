@@ -185,6 +185,33 @@
         </div>
       </fieldset>
 
+      <!-- Help & Introduction: starts the guided tour (full or chapter by
+           chapter). Actions are IMMEDIATE (like the pedal-behavior row),
+           never staged — they leave the dialog and run the tour module. -->
+      <fieldset class="keys-section help-section" id="help-section">
+        <legend id="help-title">Help &amp; Introduction</legend>
+        <p class="keys-hint">The interactive introduction teaches the whole workflow by
+          doing: measure, compare, listen with Auto, and play with the metronome.
+          Start it fully, or learn one part at a time.</p>
+        <div class="help-buttons" id="help-buttons">
+          <button id="help-full" class="btn btn-small" type="button">Show the full introduction</button>
+          <button id="help-tap" class="btn btn-small" type="button">Learn: Tap</button>
+          <button id="help-auto" class="btn btn-small" type="button">Learn: Auto</button>
+          <button id="help-metro" class="btn btn-small" type="button">Learn: the metronome</button>
+          <button id="help-reference" class="btn btn-small" type="button">Learn: the reference BPM</button>
+        </div>
+        <label class="help-auto-show" for="help-auto-show">
+          <input id="help-auto-show" type="checkbox" />
+          <span>Show the introduction automatically at next start</span>
+        </label>
+        <p class="keys-hint">Ticking this box re-activates the introduction even if
+          “Don't show again” was chosen before.</p>
+        <div class="help-reserved">
+          <span class="key-label">See TapTempo in the rehearsal room</span>
+          <button class="btn btn-small" type="button" disabled>Video — coming soon</button>
+        </div>
+      </fieldset>
+
       <div class="dialog-actions">
         <button type="button" id="settings-defaults" class="btn">Defaults</button>
         <span class="dialog-spacer"></span>
@@ -192,6 +219,27 @@
         <button type="submit" id="settings-save" class="btn btn-primary">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- First-start welcome. A <dialog> like Settings (Safari 15.4+ is the
+       app baseline). js/onboarding.js opens it on first launch and owns
+       the three-choice semantics: Start begins the tour; Not now closes
+       it and it returns next start (nothing persisted); Don't show again
+       persists a flag in the onboarding:v1 storage key. -->
+  <dialog id="welcome-dialog" class="welcome-dialog" aria-labelledby="welcome-title">
+    <h2 id="welcome-title">Welcome to TapTempo! 🎵</h2>
+    <p class="welcome-text">
+      Learn how to measure the tempo of music, use automatic BPM and play
+      with the metronome. The guide shows you how it all fits together — by
+      doing, not by reading a manual.
+    </p>
+    <div class="welcome-actions">
+      <button id="welcome-start" class="btn btn-primary" type="button">Start</button>
+      <button id="welcome-later" class="btn" type="button">Not now</button>
+    </div>
+    <div class="welcome-never-row">
+      <button id="welcome-never" class="btn btn-small" type="button">Don't show again</button>
+    </div>
   </dialog>
 
   <!-- Discreet link to the SEPARATE microphone BPM experiment page (auto-bpm-test.html,

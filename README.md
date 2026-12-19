@@ -6,6 +6,10 @@ original tempo — plus a **Metronome mode** that clicks at any tempo, with
 live tap-to-set. A third mode of input, **Auto (mic)**, hears the tempo of
 a live band through the microphone.
 
+New here? The **interactive introduction** (below) teaches the whole
+workflow by doing — first launch shows a welcome dialog, and the tour can
+be re-run any time from **Settings → Help & Introduction**.
+
 - First series you tap becomes the **reference**.
 - Every series after that shows its **deviation from the reference** with a
   big arrow and a color verdict:
@@ -18,8 +22,56 @@ a live band through the microphone.
 
 No frameworks, no build step, no npm install. Plain HTML + CSS + vanilla
 JavaScript (ES modules). The only third-party code is the pinned
-`realtime-bpm-analyzer` library behind the Auto (mic) feature, loaded as
-one ESM file from a CDN — all analysis still runs **on-device**.
+`realtime-bpm-analyzer` library behind the Auto (mic) feature and the
+pinned `driver.js` library behind the interactive introduction — each
+loaded as one ESM file from a CDN, lazily, so the app pays nothing for
+them until you use the feature. All analysis runs **on-device**.
+
+## Interactive introduction (onboarding)
+
+The tour teaches the real workflow by doing, in four chapters:
+
+1. **Tap: measure and compare** — tap (≥ 4 taps with a reading), watch the
+   estimate stabilise, let a series lock, read the list + graph, make a
+   second series and compare, try **Reset all**.
+2. **Auto (mic)** — the mic starts only when YOU press the 🎤 button
+   (denying permission is handled; no music is handled), read the result,
+   learn how tapping steers Auto to the double/half tempo, and switch the
+   right pedal's TAP/AUTO role from the chip.
+3. **The metronome** — navigate there (the tour warps only the view, never
+   play state), type or tap a tempo, start the click, and rehearse the
+   on-stage loop: right pedal stop → keep tapping → restart with the left
+   pedal.
+4. **Back to Tap** — return to the tap view and see the metronome's tempo
+   come along as the **reference BPM**.
+
+Interactive steps advance on the APP'S OWN events (a valid measurement, a
+locked series, an auto reading, view changes, metronome start/stop) after
+a short settle delay — every step also has a working **Next** button, and
+each chapter has a **Skip chapter** button, so no step can ever trap you.
+
+The first launch shows a welcome dialog: **Start** / **Not now** (returns
+next start) / **Don't show again**. The tour NEVER auto-shows again after
+it was completed or opted out — both are re-activated from Settings →
+Help.
+
+Data safety, by design:
+
+- Before the tour, the app snapshots your series / auto graph points /
+  metronome tempo / pedal role, and on EVERY exit (finish, ✕ quit,
+  chapter abortion) it restores exactly that — the tour's temporary
+  measurements are discarded, your settings are never touched.
+- Only a **Reset all you press yourself** during the tour does what it
+  always does: the tour does not second-guess a deliberate reset.
+- Quitting at any moment stops Auto (releases the mic), stops a playing
+  metronome, restores the pedal role and clears every tour timer.
+- Technically: the tour lives in `js/onboarding.js`, uses Driver.js
+  (pinned 1.14.0, MIT, lazy-loaded from jsDelivr with its stylesheet) and
+  periodically feeds on the SAME events the app UI uses, so the demo is
+  the real thing. The pure parts (step script, restore decision, storage
+  parsing) are unit-tested in `tests/onboarding.test.js`, and the tour
+  state machine is exercised headless in `tests/onboarding.tour.test.js`
+  (14 scenarios) with the same surprise-free event feeds.
 
 ## How to use
 
@@ -326,9 +378,14 @@ Tips:
 - **Keyboard & Pedals** — rebindable actions (defaults: ↓ tap/stop,
   ↑ context action, ← / → views; see the section above). Applies on
   **Save**; stored under its own versioned `localStorage` key.
+- **Help & Introduction** — re-run the interactive introduction (full or
+  chapter by chapter), and the **Show the introduction automatically at
+  next start** toggle that re-activates it after a "Don't show again".
+  (A "rehearsal room video" section is reserved for a future release.)
 
 Settings persist in `localStorage`. **Series are never persisted** — a fresh
-session starts with an empty history.
+session starts with an empty history. The onboarding record (completed /
+opted-out) has its own versioned key, `tap-tempo-v2:onboarding:v1`.
 
 ## Run it locally
 
@@ -346,10 +403,11 @@ browsers.)
 
 Zero-dependency pure-function tests (tempo logic, clamping, mode handoffs,
 tap-to-set roll, metronome scheduler math, auto-BPM display selection,
-settings validation):
+settings validation, onboarding script/restore rules) plus a headless
+tour-machine suite (timers, gates, chapter duties, cleanup):
 
 ```sh
-npm test                       # = node tests/tempo.test.js + node tests/metronome.test.js
+npm test                       # node tests/tempo.test.js + metronome + onboarding ×2
 ```
 
 or open `tests/tests.html` in the browser while the server is running.

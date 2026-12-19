@@ -14,13 +14,26 @@
 let passed = 0;
 const failures = [];
 
+/**
+ * Registers a test. Sync bodies count immediately (all existing suites);
+ * an async body counts its pass/fail as soon as it settles — the suites
+ * that use it (the tour machine) `await test(...)` explicitly, so the
+ * execution order and the final report stay correct.
+ */
 export function test(name, fn) {
-  try {
-    fn();
-    passed += 1;
-  } catch (error) {
-    failures.push(`${name}\n    ${error.message}`);
+  const result = fn();
+  if (result instanceof Promise) {
+    result.then(
+      () => {
+        passed += 1;
+      },
+      (error) => {
+        failures.push(`${name}\n    ${error.message}`);
+      },
+    );
+    return result;
   }
+  passed += 1;
 }
 
 export function assert(condition, message) {
@@ -35,12 +48,14 @@ export function assertClose(actual, expected, tolerance = 0.01, label = '') {
 }
 
 export function report(suiteName) {
-  if (typeof document === 'undefined') {
+  const root =
+    typeof document === 'undefined' ? null : document.getElementById('results');
+  if (!root) {
+    // headless (Node): console + non-zero exit code so scripts/CI gate
     for (const failure of failures) console.error(`FAIL  ${failure}`);
     console.log(`${suiteName}: ${passed} passed, ${failures.length} failed`);
-    if (failures.length > 0) process.exitCode = 1; // gates scripts/CI later
+    if (failures.length > 0) process.exitCode = 1;
   } else {
-    const root = document.getElementById('results');
     root.replaceChildren(); // cumulative re-render (see header note)
     const summary = document.createElement('h1');
     summary.textContent = failures.length === 0

@@ -84,10 +84,23 @@ js/
                       canvas height), draws the provisional live point,
                       plus the auto (mic) layer as its own blue second
                       line (hollow = tap-guided choice). No libraries.
-  settings.js         the ONLY localStorage user; TWO versioned keys
-                      (tempo settings + metronome settings) with their own
-                      strict parse/clamp functions (storage is untrusted
-                      input). Setlists would add a THIRD key.
+  settings.js         the ONLY localStorage user; versioned keys (tempo
+                      settings, metronome settings, keys:v2, pedalbehavior,
+                      onboarding:v1) each with their own strict parse/clamp
+                      functions (storage is untrusted input).
+  onboarding.js       Interactive introduction (guided tour). The ONLY
+                      module that knows Driver.js (pinned 1.14.0, lazy
+                      dynamic import + stylesheet from jsDelivr, same
+                      pattern as autoBpm.js). Decides nothing about the
+                      app: main.js hands in a narrow controller (reads +
+                      existing actions + snapshot/restore) and feeds app
+                      events via onboarding.notify(...). Built-in rules:
+                      no mic/metronome start by the guide, app-event-driven
+                      advance with always-available Next, pedal role +
+                      measurement snapshot restored on EVERY exit. Pure
+                      parts (step script, planRestore, storage parse) are
+                      tested; the tour state machine is exercised headless
+                      via configureDriverAssetsForTesting (test seam).
   wakelock.js         Screen Wake Lock wrapper; fails silently by design.
 tests/
   harness.js          shared micro test harness (test/assert/report)
@@ -95,7 +108,12 @@ tests/
   metronome.test.js   Metronome + auto-selection pure-function suite
                       (handoff, beat-clock, roll, settings parsing,
                       pickAutoBpm/freshTapBpm)
-  runner.js / tests.html   browser runner importing both suites
+  onboarding.test.js  tour script/chapter table, planRestore, onboarding
+                      storage parsing, tempo.setSeries() restore
+  onboarding.tour.test.js  headless tour-machine scenarios (DOM shim +
+                      fake driver via the configureDriverAssetsForTesting
+                      seam; Node-only, NOT in the browser runner)
+  runner.js / tests.html   browser runner importing the pure suites
 tools/
   gen-icons.mjs       regenerates icons/*.png (pure Node, no deps) — the
                       icon "source" IS this script; run it after changes

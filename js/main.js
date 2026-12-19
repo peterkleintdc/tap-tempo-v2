@@ -52,6 +52,7 @@ import {
   shortKeyLabel,
   functionBoundTo,
 } from './keys.js';
+import { createOnboarding } from './onboarding.js';
 
 const settings = loadSettings();
 const engine = createTempoEngine(settings);
@@ -214,6 +215,7 @@ function handleTap(now) {
   // A first live BPM exists from the second tap on — until then there is
   // nothing provisional to animate.
   if (lastState.liveBpm != null) ensurePulseLoop();
+  onboarding.notify({ type: 'tap' }); // the guided tour counts real taps
 }
 
 function handleReset() {
@@ -224,6 +226,7 @@ function handleReset() {
   autoUi.points = [];
   autoUi.lastPointMs = 0;
   renderAll();
+  onboarding.notify({ type: 'reset' }); // the tour honours user resets
 }
 
 /* ---------- Mode switching & handoff ----------
@@ -271,6 +274,7 @@ function setMode(next, { navigation = false } = {}) {
   } else {
     updateMetroBpmDisplay();
   }
+  onboarding.notify({ type: 'mode' }); // the tour follows view changes
 }
 
 /* ---------- Mode swipe + tempo taps (shared gesture surfaces) ----------
@@ -452,6 +456,7 @@ function stopMetronome() {
   metronome.stop();
   stopBeatLoop();
   updatePlayButton();
+  onboarding.notify({ type: 'metro-stop' }); // tour: stop→tap→start chapter
 }
 
 async function startMetronome() {
@@ -475,6 +480,7 @@ async function startMetronome() {
   hideMetroHint();
   updatePlayButton();
   startBeatLoop();
+  onboarding.notify({ type: 'metro-start' }); // tour: start chapter
 }
 
 async function metroLeftAction() {
@@ -613,6 +619,7 @@ async function toggleAuto() {
   }
   updateAutoUi();
   renderAll();
+  onboarding.notify({ type: 'auto' }); // tour: the user toggled Auto
 }
 
 /**
@@ -627,6 +634,7 @@ function stopAutoEngine() {
   autoUi.hint = null;
   autoPulseUntil = 0;
   updateAutoUi();
+  onboarding.notify({ type: 'auto' }); // tour: mic state changed
 }
 
 /** Recompute the shown auto value + graph live point, then repaint. */
@@ -651,6 +659,7 @@ autoEngine.on('reading', (reading) => {
   autoPulseUntil = now + AUTO_PULSE_MS;
   renderAll();
   ensurePulseLoop();
+  onboarding.notify({ type: 'auto-reading' }); // the tour's result step
 });
 
 autoEngine.on('status', ({ status }) => {
@@ -669,6 +678,7 @@ autoEngine.on('error', ({ kind, fatal, message }) => {
   autoUi.hint = { kind, tone, text: message };
   updateAutoUi();
   renderAll();
+  onboarding.notify({ type: 'auto-error', kind }); // tour: denied mic etc.
 });
 
 els.autoToggle.addEventListener('click', toggleAuto);
@@ -823,6 +833,7 @@ function setPedalBehavior(next) {
   savePedalBehavior(behavior);
   updatePedalIndicator({ flash: true });
   renderKeyRows(); // keeps the Settings row in sync (safe when closed)
+  onboarding.notify({ type: 'pedal' }); // the tour restores this later
 }
 
 els.pedalIndicator.addEventListener('click', () => {
@@ -870,7 +881,10 @@ document.addEventListener('keydown', (event) => {
    which nobody can perceive on a 3 s timeout. Also expires the
    metronome tap-to-set roll. */
 setInterval(() => {
-  if (engine.tick(nowMs())) renderAll();
+  if (engine.tick(nowMs())) {
+    renderAll();
+    onboarding.notify({ type: 'series-locked' }); // tour: end-a-series step
+  }
   if (currentMode === 'metronome' && metroRoll.tick(nowMs())) {
     updateMetroBpmDisplay(); // roll expired → back to the applied BPM
   }
@@ -996,6 +1010,7 @@ function openSettings() {
   cancelKeyLearning();
   hideKeyConflict();
   renderKeyRows();
+  onboarding.refreshHelpSection(); // Help checkbox ↔ stored onboarding state
   els.settingsDialog.showModal();
 }
 
@@ -1313,8 +1328,86 @@ resizeObserver.observe(ui.canvases.large);
 
 createWakeLock();
 
+/* ---------- Interactive introduction (onboarding) ----------
+   The tour module (js/onboarding.js) decides nothing about the app: it
+   gets a NARROW controller — reads of live state, existing actions and
+   a snapshot/restore pair that isolates pre-tour measurements. The tour
+   NEVER starts the mic or metronome by itself; it only reacts to the
+   app's real events, feed in via onboarding.notify(...) above. */
+const reducedMotion =
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const onboarding = createOnboarding({
+  reducedMotion,
+
+  /* --- reads (live, never stale) --- */
+  getEngineState: () => engine.getState(),
+  getAutoSnapshot: () => ({ running: autoEngine.isRunning() }),
+  getCurrentMode: () => currentMode,
+  isMetronomePlaying: () => metronome.isPlaying(),
+  getMetronomeBpm: () => metronome.getBpm(),
+  getPedalBehavior: () => pedalBehavior,
+  getThresholds: () => ({
+    green: settings.greenThreshold,
+    yellow: settings.yellowThreshold,
+  }),
+  getTimeoutSeconds: () => Math.round(settings.timeoutMs / 1000),
+  keyLabel: (actionId) => {
+    const code = keyRouter.getMapping()[actionId];
+    return code ? shortKeyLabel(code) : null;
+  },
+
+  /* --- existing actions (one shared path, no forks) --- */
+  setPedalBehavior,
+  stopAuto: () => {
+    if (autoEngine.isRunning()) stopAutoEngine();
+  },
+  stopMetronomeIfPlaying: () => {
+    if (metronome.isPlaying()) stopMetronome();
+  },
+  goToView: (mode) => {
+    // navigation:true flips the view ONLY — never starts or stops
+    // anything (the tour stages the stage; the demo is still the user's).
+    if (mode !== currentMode) setMode(mode, { navigation: true });
+  },
+  closeSettingsDialogIfOpen: () => {
+    if (els.settingsDialog.open) els.settingsDialog.close();
+  },
+  exitImmersiveIfActive: () => {
+    if (document.body.classList.contains('immersive') || nativeFsElement()) {
+      exitImmersive();
+    }
+  },
+  renderAll: () => {
+    renderAll();
+    updateMetroBpmDisplay();
+    updatePedalIndicator();
+  },
+
+  /* --- data isolation: guide measurements must never eat user data --- */
+  getSnapshot: () => ({
+    seriesRows: engine
+      .getState()
+      .series.map(({ n, bpm, deviation }) => ({ n, bpm, deviation })),
+    autoPoints: [...autoUi.points],
+    metroBpm: metroSettings.bpm,
+    pedalBehavior,
+  }),
+  restoreSnapshot: (snapshot) => {
+    engine.setSeries(snapshot.seriesRows); // pure core restore (tested)
+    autoUi.points = [...snapshot.autoPoints];
+    autoUi.lastPointMs = 0;
+    if (metronome.getBpm() !== snapshot.metroBpm) {
+      applyMetroBpm(snapshot.metroBpm); // persists the original tempo again
+    }
+  },
+});
+
+onboarding.initOnboarding();
+
 // First paint (also re-renders after any settings change), plus a correct
 // metronome stage before the first mode switch.
 renderAll();
 updateMetroBpmDisplay();
 updatePedalIndicator(); // pedal role indicator starts blue "↓ TAP"
+onboarding.maybeShowWelcomeAtStartup(); // first start → welcome dialog
+onboarding.refreshHelpSection(); // Help checkbox reflects stored state

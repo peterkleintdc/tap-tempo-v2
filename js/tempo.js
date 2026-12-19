@@ -194,6 +194,37 @@ export function createTempoEngine({
   }
 
   /**
+   * Restore a series list that came from getState() — { n, bpm, deviation }
+   * rows (any extra fields such as `rating` are ignored; the rating is
+   * derived anyway). Used to put the engine back exactly where it was
+   * around measured side effects that must not eat real user data (the
+   * guided tour snapshots before and restores after). An empty list means
+   * "no series" → idle. Returns false for junk input and leaves the state
+   * untouched in that case (same contract as setReference).
+   */
+  function setSeries(rows) {
+    if (!Array.isArray(rows)) return false;
+    const restored = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] && typeof rows[i] === 'object' ? rows[i] : {};
+      const n = Math.round(Number(row.n));
+      const bpm = Math.round(Number(row.bpm));
+      if (!Number.isFinite(n) || n < 1 || !Number.isFinite(bpm) || bpm <= 0) return false;
+      // The series were validated at creation, so a restored #n sequence
+      // (1, 2, 3, ...) is expected; anything that is not exactly the next
+      // index means corrupted input → reject the whole batch.
+      if (n !== i + 1) return false;
+      const deviation =
+        row.deviation == null ? null : Math.round(Number(row.deviation));
+      if (i > 0 && !Number.isFinite(deviation)) return false;
+      restored.push({ n, bpm, deviation: i === 0 ? null : deviation });
+    }
+    series = restored;
+    phase = restored.length > 0 ? 'locked' : 'idle';
+    return true;
+  }
+
+  /**
    * Metronome → Tap handoff: seed a SYNTHETIC locked reference series with
    * the given BPM. After this, measured taps are deviations vs that number
    * exactly as if a human had tapped it (state: phase 'locked', series 1).
@@ -236,5 +267,5 @@ export function createTempoEngine({
     };
   }
 
-  return { tap, tick, reset, setReference, applySettings, getState };
+  return { tap, tick, reset, setReference, setSeries, applySettings, getState };
 }

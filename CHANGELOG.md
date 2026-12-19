@@ -5,6 +5,57 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/); the
 project uses [SemVer](https://semver.org/). Series/measurement data is
 intentionally never persisted; only Settings are.
 
+## [0.7.0] — 2026-12-19
+
+### Added
+
+- **Interactive introduction (branch `interactive-onboarding`)**:
+  a teaching-by-doing guided tour in four chapters — *Tap: measure and
+  compare* (tap, stabilise, series lock, list + graph, second series,
+  Reset all), *Auto (mic)* (user-started only, reading, tap-guidance,
+  pedal roles), *The metronome* (navigate, set tempo, start, the
+  stop→tap→start stage loop) and *Back to Tap with the reference BPM*.
+  - **Driver.js 1.14.0 (MIT)**, pinned to jsDelivr and lazy-loaded
+    (deterministic dynamic import + stylesheet) exactly like
+    `realtime-bpm-analyzer` — the app pays nothing until the tour runs;
+    the popover/overlay is themed to the app (dark, translucent,
+    green accent ring).
+  - First launch shows a **welcome dialog** (`tap-tempo-v2:onboarding:v1`
+    versioned key): *Start* / *Not now* (returns next start, nothing
+    stored) / *Don't show again*. Completed tours never auto-show again;
+    Settings → Help re-activates everything.
+  - **Teaches with the app's real functions**: interactive steps advance
+    on existing app events (valid taps, locked series, auto readings,
+    view changes, metronome start/stop) after short settle delays —
+    never on timers alone; every step keeps a working *Next* button and
+    chapters are skippable. The tour never starts the mic or the
+    metronome for the user and disables Driver's own arrow-key control
+    (the bound pedal keys must keep driving THE APP).
+  - **Data isolation**: pre-tour series / auto graph points / metronome
+    tempo / pedal role are snapshotted and restored on every exit; the
+    tour's own measurements are discarded; a user-initiated Reset all
+    during the tour is honoured (the tour never resurrects data the user
+    erased). Quitting stops Auto + releases the mic, stops the
+    metronome, restores the pedal role (unless "Keep this change") and
+    clears every tour timer.
+  - **Settings → Help & Introduction**: full tour, four chapter entries,
+    the auto-show toggle and a reserved (disabled) "rehearsal room
+    video" slot for the future.
+- **`tempo.js` → `setSeries()`**: restore a `getState()` series snapshot
+  (the mechanism behind the tour's data isolation; pure + tested).
+- Tests: +30 (107 total) — onboarding storage parsing/auto-show rule,
+  tour script + chapter-table sanity, `planRestore()`, `setSeries()`
+  restore semantics, and 14 headless tour-machine scenarios (gates,
+  settle delays, chapter duties, keep-pedal, quit/finish cleanup, no
+  stray timers) run with a fake-driver test seam.
+
+### Changed
+
+- `tests/harness.js`: `test()` accepts async bodies (ordered, awaited by
+  the new tour suite); `report()` falls back to the console when no
+  `#results` element exists so headless suites can surface failures.
+- `package.json` test script runs all four suites.
+
 ## [0.6.0] — 2026-12-19
 
 ### Added

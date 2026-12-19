@@ -288,3 +288,58 @@ export function savePedalBehavior(behavior) {
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Onboarding state — the interactive introduction's versioned key.
+ * Two booleans is all the persistent state there is:
+ * - `completed` — the user finished the tour. Never auto-show again
+ *   (only an explicit re-start, e.g. from Settings → Help).
+ * - `optedOut`  — the user pressed "Don't show again". Never auto-show
+ *   until they re-enable it in Settings → Help.
+ * "Not now" writes NOTHING: the welcome dialog then shows again next
+ * start, exactly as the spec asks. Bump the suffix if the shape ever
+ * changes so old records are ignored instead of half-parsed.
+ * ------------------------------------------------------------------ */
+
+const ONBOARDING_STORAGE_KEY = 'tap-tempo-v2:onboarding:v1';
+
+export const DEFAULT_ONBOARDING_STATE = {
+  completed: false,
+  optedOut: false,
+};
+
+/** Validate/sanitize unknown data into onboarding state (pure, tested). */
+export function parseOnboardingState(raw) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  return {
+    completed: o.completed === true,
+    optedOut: o.optedOut === true,
+  };
+}
+
+/** Same fail-silent strategy as loadSettings() (private mode, corrupt JSON). */
+export function loadOnboardingState() {
+  try {
+    return parseOnboardingState(JSON.parse(localStorage.getItem(ONBOARDING_STORAGE_KEY) ?? 'null'));
+  } catch {
+    return { ...DEFAULT_ONBOARDING_STATE };
+  }
+}
+
+export function saveOnboardingState(state) {
+  try {
+    localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify(parseOnboardingState(state)));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Should the welcome dialog auto-show at app start? Pure, tested:
+ * only users who have NEITHER completed the tour nor opted out see it
+ * again — "Not now" alone never silences it.
+ */
+export function shouldAutoShowOnboarding(state) {
+  const s = parseOnboardingState(state);
+  return !s.completed && !s.optedOut;
+}
+
