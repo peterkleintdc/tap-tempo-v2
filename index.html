@@ -9,17 +9,23 @@
   <meta name="theme-color" content="#0d1117" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Tap Tempo</title>
+  <title>TapTempo</title>
   <!-- Installable web app: launched from the home screen it starts
        chromeless — the only way to get REAL fullscreen on iOS (README
        explains). start_url/scope are relative on purpose: GitHub Pages
        serves the app from /repo/. -->
   <link rel="manifest" href="./manifest.json" />
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%232ea043'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="./assets/branding/apple-touch-icon.png" />
+  <link rel="icon" href="./assets/branding/favicon-32.png" type="image/png" sizes="32x32" />
+  <link rel="icon" href="./assets/branding/favicon.svg" type="image/svg+xml" sizes="any" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./splash.css" />
 </head>
 <body>
+  <div id="startup-splash" aria-hidden="true">
+    <img src="./assets/branding/logo-stacked.png" alt="" width="367" height="326"
+         fetchpriority="high" />
+  </div>
   <!-- Header: deliberately OUTSIDE the tap zone so pressing Reset can
        never register as a tap. -->
   <header class="app-header">
@@ -132,6 +138,70 @@
     <canvas id="graph" class="graph" height="170" tabindex="0" role="button"
             aria-label="BPM per series with reference line and tolerance bands. Tap or press Enter to enlarge."></canvas>
   </section>
+
+  <footer class="app-footer">
+    <button id="about-button" class="brand-button" type="button" aria-label="About TapTempo"
+            aria-haspopup="dialog">
+      <img src="./assets/branding/logo-horizontal.png" alt="" width="429" height="109" />
+    </button>
+    <nav class="experiment-link" aria-label="Experiments">
+      <a href="./auto-bpm-test.html">Live BPM test</a>
+    </nav>
+  </footer>
+
+  <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title" closedby="closerequest">
+    <header class="about-header">
+      <h2 id="about-title">About TapTempo</h2>
+      <form method="dialog">
+        <button class="btn btn-small" type="submit" autofocus>Close</button>
+      </form>
+    </header>
+    <div class="about-content">
+      <img class="about-logo" src="./assets/branding/logo-horizontal.png" alt="TapTempo"
+           width="429" height="109" />
+      <p>Find your tempo. Keep your rhythm.</p>
+      <dl class="about-details">
+        <dt>Version</dt>
+        <dd id="about-version">Loading…</dd>
+        <dt>Created by</dt>
+        <dd>Peter Klein</dd>
+        <dt>Copyright</dt>
+        <dd>© Peter Klein</dd>
+      </dl>
+      <p>TapTempo is an independent personal project.</p>
+
+      <section>
+        <h3>Feedback &amp; Support</h3>
+        <ul class="about-links">
+          <li><a href="https://github.com/peterkleintdc/tap-tempo-v2/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer">Report a bug</a></li>
+          <li><a href="https://github.com/peterkleintdc/tap-tempo-v2/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer">Suggest a feature</a></li>
+          <li><a href="https://github.com/peterkleintdc/tap-tempo-v2/issues" target="_blank" rel="noopener noreferrer">View known issues</a></li>
+          <li><a href="https://github.com/peterkleintdc/tap-tempo-v2" target="_blank" rel="noopener noreferrer">View project on GitHub</a></li>
+        </ul>
+        <p>Links open GitHub in a new tab. Include only information you want to share publicly.</p>
+      </section>
+      <section>
+        <h3>Open source licenses</h3>
+        <ul>
+          <li>
+            <a href="https://github.com/dlepaux/realtime-bpm-analyzer" target="_blank" rel="noopener noreferrer">realtime-bpm-analyzer</a>
+            6.3.1 by David Lepaux ·
+            <a href="./assets/licenses/realtime-bpm-analyzer-6.3.1.txt" target="_blank" rel="noopener noreferrer">Apache-2.0 license</a>
+          </li>
+          <li>
+            <a href="https://github.com/nilbuild/driver.js" target="_blank" rel="noopener noreferrer">Driver.js</a> 1.14.0 ·
+            <a href="./assets/licenses/driver.js-1.14.0.txt" target="_blank" rel="noopener noreferrer">MIT license</a>
+            · Copyright (c) Kamran Ahmed
+          </li>
+        </ul>
+      </section>
+      <section>
+        <h3>Support TapTempo</h3>
+        <p>TapTempo is an independent project developed by Peter Klein. If you enjoy using it,
+          you may be able to support its continued development in the future.</p>
+      </section>
+    </div>
+  </dialog>
 
   <!-- Enlarged graph. A modal <dialog>, not the Fullscreen API: iPhone
        Safari has no element fullscreen, and a dialog gives backdrop +
@@ -259,13 +329,7 @@
     </div>
   </dialog>
 
-  <!-- Discreet link to the SEPARATE microphone BPM experiment page (auto-bpm-test.html,
-       a standalone dev tool). Fixed position adds nothing to the grid; hidden in
-       immersive mode so the tap zone stays clean on stage. -->
-  <nav class="experiment-link" aria-label="Experiments">
-    <a href="./auto-bpm-test.html">Live BPM test</a>
-  </nav>
-
+  <script type="module" src="./js/splash.js"></script>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

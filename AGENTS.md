@@ -112,6 +112,13 @@ js/
                       state machine is exercised headless via
                       configureDriverAssetsForTesting (test seam).
   wakelock.js         Screen Wake Lock wrapper; fails silently by design.
+  about.js            About dialog wiring; reads the release version from
+                      package.json on first open. No access to tempo state.
+  splash.js           Dismisses the startup-only branding layer defined
+                      in splash.css; no input is consumed.
+assets/branding/      Approved 08A exports, including manifest and favicon
+                      assets. README documents the original and the crops.
+assets/licenses/      License texts from the pinned runtime packages.
 tests/
   harness.js          shared micro test harness (test/assert/report)
   tempo.test.js       Tap-mode pure-function suite
@@ -125,8 +132,8 @@ tests/
                       seam; Node-only, NOT in the browser runner)
   runner.js / tests.html   browser runner importing the pure suites
 tools/
-  gen-icons.mjs       regenerates icons/*.png (pure Node, no deps) — the
-                      icon "source" IS this script; run it after changes
+  gen-icons.mjs       Generates legacy icons/*.png; the app now uses the
+                      approved artwork in assets/branding/ instead.
 ```
 
 Data flow (one direction, every frame):
@@ -170,8 +177,7 @@ AUTO (MIC) MODE
   visual update waits for the release. `touch-action: manipulation` and
   `user-select: none` in CSS are part of the input contract — don't
   remove.
-- **Two modals, two opposite keyboard rules** (both deliberate, keep the
-  asymmetry):
+- **Modal keyboard rules**:
   - Settings dialog **owns** the keys while open (arrows adjust its number
     inputs) — `settingsDialog.open` returns early in the keydown handler.
   - The enlarged-graph dialog must **NOT** own them: `openGraph()` blurs
@@ -179,6 +185,9 @@ AUTO (MIC) MODE
     itself; that way pedal arrows keep tapping/resetting (per spec) and no
     isFormTarget check can swallow them. Any new control inside the graph
     dialog must preserve this.
+  - About suspends app shortcuts while open so pedals cannot operate the
+    app behind it. Closing it restores shortcut behavior without changing
+    the view or tempo state.
 - **Graph interaction is never a tap**: the graph, its Enlarge button and
   the ✕ all live outside `#tap-zone`; the tap handler is attached to the
   tap zone only. Keep it that way — don't "conveniently" re-point them at

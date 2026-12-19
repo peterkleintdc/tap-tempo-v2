@@ -54,6 +54,10 @@ import {
   functionBoundTo,
 } from './keys.js';
 import { createOnboarding } from './onboarding.js';
+import { initAbout } from './about.js';
+import { afterStartupSplash } from './splash.js';
+
+const about = initAbout();
 
 const settings = loadSettings();
 const engine = createTempoEngine(settings);
@@ -899,6 +903,7 @@ function isFormTarget(event) {
 }
 
 document.addEventListener('keydown', (event) => {
+  if (about.dialog.open) return;
   if (onboarding.isVerifyingPedals() && !event.repeat && !isFormTarget(event) &&
       !['Tab', 'Escape'].includes(event.code)) {
     // Verification reports the raw code without triggering its binding
@@ -913,7 +918,13 @@ document.addEventListener('keydown', (event) => {
     if (keyLearning) handleKeyLearning(event);
     return; // settings owns every other key (arrows adjust its inputs)
   }
-  if (isFormTarget(event)) return;
+  // Focus returns to the About trigger on close. Keep keyboard activation
+  // native while allowing other shortcuts (including pedals) right away.
+  if (event.target === about.button) {
+    if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Space') return;
+  } else if (isFormTarget(event)) {
+    return;
+  }
 
   if (event.code === 'Escape') {
     exitImmersive();
@@ -1476,5 +1487,5 @@ onboarding.initOnboarding();
 renderAll();
 updateMetroBpmDisplay();
 updatePedalIndicator(); // pedal role indicator starts blue "↓ TAP"
-onboarding.maybeShowWelcomeAtStartup(); // first start → welcome dialog
+afterStartupSplash(onboarding.maybeShowWelcomeAtStartup);
 onboarding.refreshHelpSection(); // Help checkbox reflects stored state

@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a problem with TapTempo
+labels: ["bug"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Description of the problem
+      description: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: Phone, tablet, computer, or pedal model if relevant
+  - type: input
+    id: operating-system
+    attributes:
+      label: Operating system
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+  - type: input
+    id: version
+    attributes:
+      label: TapTempo version
+      description: Open About TapTempo from the logo at the bottom of the app.
+  - type: textarea
+    id: additional
+    attributes:
+      label: Optional screenshot or additional information
+      description: Issues are public. Remove personal information before attaching anything.

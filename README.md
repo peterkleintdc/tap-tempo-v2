@@ -1,4 +1,4 @@
-# Tap Tempo
+# TapTempo
 
 A tiny, dependency-free web app for musicians: **tap the tempo of a song,
 then re-tap later (e.g. mid-rehearsal) to see if you drifted** from the
@@ -402,6 +402,47 @@ session starts with an empty history. The onboarding record (completion,
 auto-show preference, and control method) has its own versioned key,
 `tap-tempo-v2:onboarding:v1`.
 
+## About, feedback, and visual identity
+
+Select the TapTempo logo at the bottom of either regular view to open
+**About TapTempo**. The modal shows the version, credits, licenses, and
+feedback links without changing the current view or interrupting Auto or the
+metronome. Close it with **Close**, **Escape**, or Android Back where the
+browser sends a close request to the dialog.
+
+- **Version:** `package.json` is the release version source. About reads it
+  from the same site when first opened. Update it when cutting a release.
+- **Feedback:** use the public [GitHub Issues](https://github.com/peterkleintdc/tap-tempo-v2/issues)
+  links in About. The bug and feature forms in `.github/ISSUE_TEMPLATE/`
+  use the existing `bug` and `enhancement` labels. Reports are written and
+  submitted by the user; TapTempo does not attach or send app data.
+- **Licenses:** the About panel lists the pinned runtime libraries and links
+  to the license files copied from their published packages under
+  `assets/licenses/`. When upgrading `js/autoBpm.js` or `js/onboarding.js`,
+  verify the new package’s license and any `NOTICE`, copy the applicable
+  files, and update the names, versions, links, and attribution in `index.html`.
+  Keep the standalone analyzer experiment’s pin in sync if it is also upgraded.
+- **08A artwork:** `copilot_image_1797716940017.png` is the original,
+  unchanged sheet. `assets/branding/quadrants/` contains the four 512×512 crops:
+  icon (top left), symbol (top right), stacked lockup (bottom left), and
+  horizontal lockup (bottom right). `logo-*.png` are trimmed, transparent
+  derivatives; the stacked/symbol exports remove the dark matte, and the
+  horizontal export cleans up stray pixels from the transparent quadrant.
+  The SVG favicon traces the original symbol contours.
+- **Replacing artwork:** start with approved artwork, update the source,
+  crops, and exports together, and keep the symbol-only icons free of text.
+  Preserve the 192×192, 512×512, 180×180 Apple touch, and 32×32 PNG sizes,
+  the SVG favicon, and the separate maskable 512×512 export. Keep the
+  maskable artwork inside the centered safe circle (40% of icon width as
+  radius). If filenames, sizes, or image proportions change, also update
+  `manifest.json` and the image declarations in `index.html`.
+- **Native reuse:** Android can use the transparent symbol as an adaptive
+  icon foreground over `#0d1117`, and the stacked lockup on a native
+  launch screen. For an iOS asset catalog, start with the opaque
+  `ios-icon-1024.png` and let iOS mask the corners. The web-only startup
+  layer lives in `splash.css` and `js/splash.js` and can be omitted from
+  native shells that supply their own splash.
+
 ## Run it locally
 
 Any static file server works; from this directory:
@@ -431,6 +472,8 @@ For the optional Chromium walkthrough at mobile viewport sizes, run
 `PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tests/onboarding.browser.mjs`
 with Playwright installed outside the project. It uses `http://localhost:8000/`
 by default; set `TAPTEMPO_URL` if the static server uses a different address.
+Run `tests/branding.browser.mjs` the same way for mobile layout, startup,
+About, and shortcuts.
 
 For Android device verification, exercise the tour at 320–400 CSS px:
 enter a BPM with the numeric keyboard open, try both Go/Done and Back, and
@@ -440,8 +483,8 @@ optional setup and practice chapter with a paired Bluetooth pedal.
 
 ## Live BPM experiment (`auto-bpm-test.html`)
 
-A **standalone test page** (only reached via the small "Live BPM test" link,
-fixed in the bottom-right corner, hidden in full-screen mode) that measures
+A **standalone test page** (reached via the small "Live BPM test" link in
+the footer, hidden in full-screen mode) that measures
 how well the [`realtime-bpm-analyzer`](https://www.realtime-bpm-analyzer.com/guide/bpm-from-microphone)
 library finds a live band's tempo through a microphone in a rehearsal room.
 This page is the lab that validated the exact setup (library version, CDN
@@ -565,18 +608,14 @@ Ignore rows taken before anyone plays — they measure the room only.
 
 ## Deploy (GitHub Pages)
 
-Everything needed lives in the repo root:
-
-```sh
-git init && git add . && git commit -m "Tap Tempo v2"
-gh repo create tap-tempo-v2 --public --source=. --push
-# Then enable Pages from main / (root), e.g. via:
-gh api -X POST repos/<owner>/tap-tempo-v2/pages \
-  -f "source[branch]=main" -f "source[path]=/"
-```
-
-or in the GitHub UI: **Settings → Pages → Deploy from a branch → main →
-/(root) → Save.** The site is served at `https://<owner>.github.io/tap-tempo-v2/`.
+The app is served as-is at <https://peterkleintdc.github.io/tap-tempo-v2/>.
+The configured Pages source is `keyboard-controls` / `(root)`; GitHub
+reads issue forms from the repository’s default branch, `main`.
+For publication, approve and integrate the release into the Pages source
+and land the forms on the default branch. Then verify the live app version,
+icon on a fresh install, and both issue links. On Android Chrome, also
+check the footer with the system navigation bar visible and dismiss About
+using system Back in both the browser and the installed app.
 
 ## Architecture (for maintainers)
 

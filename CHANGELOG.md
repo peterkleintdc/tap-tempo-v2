@@ -5,6 +5,13 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/); the
 project uses [SemVer](https://semver.org/). Series/measurement data is
 intentionally never persisted; only Settings are.
 
+## [Unreleased]
+
+- Added the approved TapTempo 08A artwork to the startup screen, favicon,
+  install icons, and bottom branding.
+- Added About TapTempo with release information, library licenses, and
+  GitHub feedback links, plus bug and feature issue forms.
+
 ## [0.7.1] — 2026-12-19
 
 ### Fixed

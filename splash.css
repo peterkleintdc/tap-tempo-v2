@@ -1,0 +1,35 @@
+/* The splash expires even if the application module fails to load. */
+#startup-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  pointer-events: none;
+  animation: splash-dismiss 950ms ease-out both;
+}
+
+#startup-splash[hidden] { display: none; }
+
+#startup-splash img {
+  display: block;
+  width: min(52vw, 46vh, 240px);
+  height: auto;
+  animation: splash-pulse 950ms ease-out both;
+}
+
+@keyframes splash-dismiss {
+  0%, 28% { opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
+}
+
+@keyframes splash-pulse {
+  0%, 100% { transform: scale(1); }
+  38% { transform: scale(1.025); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #startup-splash { animation: splash-dismiss 180ms steps(1, end) both; }
+  #startup-splash img { animation: none; }
+}

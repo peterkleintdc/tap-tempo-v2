@@ -5,6 +5,6 @@
   "description": "Tap Tempo v2 — measure tempo by tapping and track drift against a reference, plus a metronome mode, automatic microphone tempo detection and remappable keyboard/pedal control. Static web app, zero build dependencies.",
   "type": "module",
   "scripts": {
-    "test": "node tests/tempo.test.js && node tests/metronome.test.js && node tests/onboarding.test.js && node tests/onboarding.tour.test.js && node tests/input-focus.test.js"
+    "test": "node tests/tempo.test.js && node tests/metronome.test.js && node tests/onboarding.test.js && node tests/onboarding.tour.test.js && node tests/input-focus.test.js && node tests/branding.test.js"
   }
 }

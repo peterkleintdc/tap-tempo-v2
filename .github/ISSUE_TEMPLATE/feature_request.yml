@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement to TapTempo
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: feature
+    attributes:
+      label: Requested feature
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Problem or use case
+      description: When would this help?
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Suggested behavior
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional information
+      description: Issues are public. Include only information you want to share.
