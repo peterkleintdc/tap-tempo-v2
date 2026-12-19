@@ -90,14 +90,28 @@ class SampleCounter extends AudioWorkletProcessor {
   constructor() {
     super();
     this.batch = 0;
+    this.zc = 0;
+    this.amp = 0;
+    this.prev = 0;
+    this.hasPrev = false;
   }
   process(inputs) {
     const channel = inputs[0] && inputs[0][0];
     if (channel && channel.length) {
       this.batch += channel.length;
+      for (let i = 0; i < channel.length; i++) {
+        const v = channel[i];
+        const a = v < 0 ? -v : v;
+        if (a > this.amp) this.amp = a;
+        if (this.hasPrev && ((v >= 0 && this.prev < 0) || (v < 0 && this.prev >= 0))) this.zc++;
+        this.prev = v;
+        this.hasPrev = true;
+      }
       if (this.batch >= sampleRate) {
-        this.port.postMessage(this.batch);
+        this.port.postMessage({ n: this.batch, zc: this.zc, amp: this.amp });
         this.batch = 0;
+        this.zc = 0;
+        this.amp = 0;
       }
     }
     return true;
@@ -113,6 +127,7 @@ const CSV_COLUMNS = [
   'timestamp', 'session', 'mode', 'ctx_rate', 'track_rate',
   'elapsed_s', 'status', 'reason',
   'bpm', 'bpm_exact', 'confidence', 'candidates', 'kicks_5s',
+  'clock_q', 'ctx_time_ratio', 'audio_time_ratio', 'tone_hz',
   'ref_bpm', 'dev_bpm', 'classification',
   'tap_bpm', 'tap_vs_auto', 'note',
 ];
@@ -127,6 +142,9 @@ const ui = {
   modeSelect: $('mode-select'),
   diagMode: $('diag-mode'),
   diagClock: $('diag-clock'),
+  diagCtxtime: $('diag-ctxtime'),
+  diagAudiotime: $('diag-audiotime'),
+  diagTone: $('diag-tone'),
   diagCtx: $('diag-ctx'),
   diagTrack: $('diag-track'),
   diagLiveInput: $('diag-liveinput'),
@@ -175,6 +193,10 @@ const state = {
   diagnosis: null,
   clock: { startPerf: null, lastPost: null, totalSamples: 0,
            quotient: null, quotientTotal: null, workletOk: false },
+  // Tid-kedjan: alla länkar i ljudets tidsberäkning, var och en × verklig tid.
+  chain: { ctxAnchor: null, ctxAnchorPerf: null, ctxRatio: null,
+           audioBase: null, audioBasePerf: null, maxTo: 0,
+           audioRatio: null, toneEma: null },
   startedAt: 0,   // performance.now() at session start
   firstReading: 0, // ms offset of the first reading (0 = none yet)
   firstLock: 0,   // ms offset of the first lock (0 = none yet)
@@ -356,31 +378,42 @@ function renderActivity() {
 
 /* --------------------------------------------------------- clock quotient */
 
-/** Sample-counter worklet → main thread: n samples of mic audio delivered. */
-function noteSamples(n) {
+/** Sample-counter worklet → main thread: a batch of ~1 s of audio. */
+function noteBatch(batch) {
   const clock = state.clock;
-  if (typeof n !== 'number' || n <= 0) return;
+  if (!batch || typeof batch.n !== 'number' || batch.n <= 0) return;
   const now = performance.now();
   if (clock.startPerf == null) clock.startPerf = now;
-  clock.totalSamples += n;
-  // Per-batch instantaneous quotient: the batch of n samples took exactly
-  // (now − lastPost) of wall time. Smoothing this (not a fixed window)
-  // avoids window-alignment jumps, since batches are ~1 s of audio each.
+  clock.totalSamples += batch.n;
+  // Per-batch instantaneous quotient: this batch took exactly (now − lastPost)
+  // of wall time. Smoothed (not a fixed window) — avoids window-alignment
+  // jumps, since every batch is ~1 s of audio.
   const dtMs = clock.lastPost == null ? null : now - clock.lastPost;
   clock.lastPost = now;
   const ctxRate = state.diagnosis?.ctxRate;
   if (ctxRate && dtMs > 0) {
-    const instant = n / (ctxRate * dtMs / 1000);
-    clock.quotient = clock.quotient == null ? instant : clock.quotient * 0.6 + instant * 0.4;
+    clock.quotient = clock.quotient == null
+      ? batch.n / (ctxRate * dtMs / 1000)
+      : clock.quotient * 0.6 + (batch.n / (ctxRate * dtMs / 1000)) * 0.4;
+  }
+  // Tone-period measurement: zero crossings of the delivered samples over the
+  // batch's REAL time span. A 1000 Hz source must read ~1000; ~1050 means the
+  // audio reaches us 5 % compressed in wall time (or the source is off).
+  if (ctxRate && dtMs > 0 && batch.amp > 0.01 && batch.zc > 4) {
+    const f = (batch.zc / 2) / (dtMs / 1000);
+    if (f > 30 && f < 10000) {
+      state.chain.toneEma = state.chain.toneEma == null
+        ? f
+        : state.chain.toneEma * 0.5 + f * 0.5;
+    }
   }
 }
 
 /**
  * Klockkvot = delivered samples / (ctx sampleRate × real time). Two numbers:
- * the total since first delivery (smooth, the verdict number) and the
- * smoothed recent value (reacts to change within a few seconds). ~1.00 is
- * right; ~0.95 means 5 % of the audio never reached the graph — exactly the
- * "app reads too fast" failure mode the iPad shows.
+ * the total since first delivery (smooth) and the smoothed recent value.
+ * ~1.00 is right; ~0.95 means 5 % of the audio never reached this path in
+ * real time — exactly the "BPM reads too high" failure mode.
  */
 function updateClockRender() {
   const clock = state.clock;
@@ -391,6 +424,58 @@ function updateClockRender() {
   clock.quotientTotal = clock.totalSamples / (ctxRate * totalSecs);
   const win = clock.quotient == null ? '—' : clock.quotient.toFixed(3);
   ui.diagClock.textContent = `${clock.quotientTotal.toFixed(3)} totalt · ${win} senaste s`;
+}
+
+/* ---------------------------------------------------------- tid-kedjan */
+
+/**
+ * Every link of the audio time chain, each expressed × REAL time
+ * (performance.now — proven sane on the problem iPad: the log's elapsed_s
+ * matches its ISO timestamps to <0.2 %):
+ *  1. Klockkvot   — mic samples / wall (delivery pacing)
+ *  2. ctx-tid     — AudioContext.currentTime / wall (context clock pacing)
+ *  3. Analysens ljudtid — the analyzer's own audio.to / wall (what tempo is
+ *     computed from; comes from reading.audio, resets when the analyzer does)
+ *  4. Tonperiod   — measured Hz of a constant source tone vs its known Hz.
+ * Whichever row reads 0.95 (or the tone reads 1050 instead of 1000) is where
+ * the 5 % lives; if all read 1.00 the tempo error is the source device.
+ */
+function updateChainRender() {
+  const chain = state.chain;
+  const ctx = state.audioContext;
+  const now = performance.now();
+
+  // 2. ctx.currentTime vs wall, sampled in 0.5 s steps (quantum-noise free).
+  if (ctx) {
+    if (chain.ctxAnchorPerf == null) {
+      chain.ctxAnchor = ctx.currentTime;
+      chain.ctxAnchorPerf = now;
+    } else if (now - chain.ctxAnchorPerf >= 500) {
+      const dtW = (now - chain.ctxAnchorPerf) / 1000;
+      const dtC = ctx.currentTime - chain.ctxAnchor;
+      const r = dtC / dtW;
+      chain.ctxRatio = chain.ctxRatio == null ? r : chain.ctxRatio * 0.8 + r * 0.2;
+      chain.ctxAnchor = ctx.currentTime;
+      chain.ctxAnchorPerf = now;
+    }
+  }
+
+  // 3. Analyzer's believed audio time vs wall (only valid while readings flow).
+  if (chain.audioBase != null && chain.maxTo > chain.audioBase) {
+    const wall = (now - chain.audioBasePerf) / 1000;
+    if (wall > 0.5) {
+      const r = (chain.maxTo - chain.audioBase) / wall;
+      chain.audioRatio = chain.audioRatio == null ? r : chain.audioRatio * 0.7 + r * 0.3;
+    }
+  }
+
+  ui.diagCtxtime.textContent = chain.ctxRatio == null
+    ? '—' : `${chain.ctxRatio.toFixed(3)} × verklig tid`;
+  ui.diagAudiotime.textContent = chain.audioRatio == null
+    ? '—' : `${chain.audioRatio.toFixed(3)} × verklig tid (medan läsningar pågår)`;
+  ui.diagTone.textContent = chain.toneEma == null
+    ? '— (spela en konstant ton från click.html)'
+    : `${Math.round(chain.toneEma)} Hz mätt (facit: 1000 Hz)`;
 }
 
 /* ---------------------------------------------------------------- diagnosis */
@@ -451,6 +536,9 @@ function resetSessionDisplay() {
   ui.activityBar.style.width = '0%';
   ui.activityValue.textContent = '—';
   ui.diagClock.textContent = '—';
+  ui.diagCtxtime.textContent = '—';
+  ui.diagAudiotime.textContent = '—';
+  ui.diagTone.textContent = '—';
 }
 
 /* ------------------------------------------------------------------- log */
@@ -548,6 +636,10 @@ function logReading(reading) {
     confidence: reading?.confidence == null ? '' : Number(reading.confidence).toFixed(3),
     candidates,
     kicks_5s: kicks,
+    clock_q: state.clock.quotientTotal == null ? '' : state.clock.quotientTotal.toFixed(3),
+    ctx_time_ratio: state.chain.ctxRatio == null ? '' : state.chain.ctxRatio.toFixed(3),
+    audio_time_ratio: state.chain.audioRatio == null ? '' : state.chain.audioRatio.toFixed(3),
+    tone_hz: state.chain.toneEma == null ? '' : Math.round(state.chain.toneEma),
     ref_bpm: ref ?? '',
     dev_bpm: auto != null && ref != null ? (auto - ref).toFixed(1) : '',
     classification: auto != null && ref != null ? (classify(auto, ref) ?? '') : '',
@@ -697,7 +789,7 @@ async function startListening() {
       await audioContext.audioWorklet.addModule(counterModuleUrl);
       const counter = new AudioWorkletNode(audioContext, 'sample-counter');
       source.connect(counter);
-      counter.port.onmessage = (event) => noteSamples(event.data);
+      counter.port.onmessage = (event) => noteBatch(event.data);
       state.clock.workletOk = true;
     } catch {
       state.clock.workletOk = false;
@@ -710,6 +802,19 @@ async function startListening() {
       state.readingTimes.push(performance.now());
       // Rate indicator only needs the last seconds; cap for long sessions.
       if (state.readingTimes.length > 200) state.readingTimes.splice(0, 100);
+      // Tid-kedjan link 3: anchor the analyzer's own audio time (reading
+      // .audio spans reset whenever the analyzer says its clock restarts).
+      const audio = reading.audio;
+      if (audio && audio.to != null) {
+        if (state.chain.audioBase == null ||
+            (audio.from != null && audio.from + 1 < state.chain.lastFrom)) {
+          state.chain.audioBase = audio.from ?? 0;
+          state.chain.audioBasePerf = performance.now();
+          state.chain.maxTo = audio.from ?? 0;
+        }
+        if (audio.from != null) state.chain.lastFrom = audio.from;
+        if (audio.to > state.chain.maxTo) state.chain.maxTo = audio.to;
+      }
       hideMessage(); // a reading arrived → any weak-signal hint is obsolete
       logReading(reading);
       renderReading();
@@ -725,6 +830,14 @@ async function startListening() {
     analyzer.on('statechange', ({ to, reason }) => {
       state.status = to.status;
       state.reason = reason ?? '';
+      // The analyzer's audio timeline restarts on these — the chain anchor
+      // must restart with it or the ratio would lean against stale base.
+      if (to.status === 'listening' &&
+          ['audio-lost', 'tempo-changed', 'reset'].includes(state.reason)) {
+        state.chain.audioBase = null;
+        state.chain.audioBasePerf = null;
+        state.chain.maxTo = 0;
+      }
       if (to.status === 'locked') {
         if (state.firstLock === 0) state.firstLock = performance.now() - state.startedAt;
         // While locked the tempo can still drift without a statechange —
@@ -766,6 +879,9 @@ async function startListening() {
     state.clock = { startPerf: null, lastPost: null, totalSamples: 0,
                     quotient: null, quotientTotal: null,
                     workletOk: state.clock.workletOk };
+    state.chain = { ctxAnchor: null, ctxAnchorPerf: null, ctxRatio: null,
+                    audioBase: null, audioBasePerf: null, maxTo: 0,
+                    audioRatio: null, toneEma: null };
     renderDiagnosis();
     resetSessionDisplay();
     renderStatus();
@@ -773,6 +889,7 @@ async function startListening() {
       renderElapsed();
       renderActivity();
       updateClockRender();
+      updateChainRender();
       maybeWeakSignalHint();
     }, 100);
     showMessage(`Session #${state.session} igång (läge ${state.mode}) — mikrofonen är öppen.`, 'info');

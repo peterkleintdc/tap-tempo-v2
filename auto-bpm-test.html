@@ -329,7 +329,19 @@
         <span class="diag-k">Klockkvot</span>
         <span id="diag-clock" class="mono">—</span>
       </div>
-      <p class="small muted">Klockkvot = mottagna ljudsamplingar / (AudioContext.sampleRate × verklig tid). ≈1,00 är rätt; ≈0,95 betyder att 5 % av ljudet tappas — dvs. 5 % kortare analysedtid och därmed ~5 % för högt BPM.</p>
+      <div class="diag-row">
+        <span class="diag-k">AudioContext-tid</span>
+        <span id="diag-ctxtime" class="mono">—</span>
+      </div>
+      <div class="diag-row">
+        <span class="diag-k">Analysens ljudtid</span>
+        <span id="diag-audiotime" class="mono">—</span>
+      </div>
+      <div class="diag-row">
+        <span class="diag-k">Tonperiod</span>
+        <span id="diag-tone" class="mono">—</span>
+      </div>
+      <p class="small muted">Alla fyra rader är × verklig tid (performance.now — kontrollerad mot systemklockan i loggen). Alla ≈ 1,00 är rätt. Klockkvot/Analysens ljudtid ≈ 0,95 = 5 % av ljudet når analysen i för långsam takt → BPM läses ~5 % för högt. Tonperioden testas med click.html:s 1000 Hz-ton: ~1000 Hz = rätt, ~1050 Hz = källan framförs för snabbt (t.ex. telefonens klocka) — byt källa och mät igen.</p>
       <div class="diag-row">
         <span class="diag-k">AudioContext</span>
         <span id="diag-ctx" class="mono">—</span>

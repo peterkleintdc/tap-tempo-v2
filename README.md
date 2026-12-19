@@ -242,21 +242,27 @@ The app itself does not use the library — this page exists to evaluate it.
 
 ### Test modes and the diagnosis panel (iPad timing check)
 
-On iPadOS (Safari **and** Chrome = WebKit) the page read ~5 % too high while
-tap-BPM and Android were correct — the track-updated **Diagnos** panel exists
-to pin that down. It shows `audioContext.sampleRate`, the mic track's
-`getSettings()` (its `sampleRate` especially), the user agent, whether the
-analyzer was created with `liveInput`, and the **klockkvot**: counted mic
-samples ÷ (AudioContext.sampleRate × real time per `performance.now()`),
-refreshed every second. ≈1.00 means audio keeps up with real time; ≈0.95
-means 5 % of the audio is dropped — 5 % less analyzed time, i.e. ~5 % too
-high BPM. The counter is a small parallel AudioWorklet tap (never feeds the
-analyzer).
+On iPadOS (Safari **and** Chrome = WebKit) the page read ~5 % too high (126
+for an exact 120 BPM click source) in **all** modes, while tap-BPM (iPad) and
+auto-BPM (Android) were correct — and the page log's `elapsed_s` matches its
+ISO timestamps to <0.2 %, so `performance.now` (real time) is proven sane on
+the iPad. What remains is the audio side: **which audio clock runs at 0.95×
+real time**. The diagnosis panel ("Diagnos") answers it with four numbers,
+each × real time and refreshed every second:
+
+| row | what it measures | 0.95 here means |
+| --- | --- | --- |
+| **Klockkvot** | counted mic samples ÷ (ctx.sampleRate × real time), via a parallel sample-counting AudioWorklet | mic audio reaches the graph ~5 % too slow ⇒ tempo reads ~5 % high |
+| **AudioContext-tid** | `ctx.currentTime` ÷ real time | the context clock itself paces wrong |
+| **Analysens ljudtid** | the analyzer's own believed audio time (`reading.audio.to`) ÷ real time | the analyzer's internal time base runs long — the very denominator of BPM |
+| **Tonperiod** | measured frequency of a constant 1000 Hz tone | ~1050 Hz ⇒ the *source* plays 5 % fast (phone clock), not the iPad |
+
+It also shows `audioContext.sampleRate`, the mic track's `getSettings()` (its
+`sampleRate` and whether EC/NS/AGC really are off), and the user agent.
 
 `liveInput` IS always passed (`createRealtimeBpmAnalyzer(ctx, { liveInput:
-track })`) as the library docs prescribe — it makes the analyzer follow the
-mic track's own clock so dropped audio doesn't inflate the tempo. Test modes
-(choose before Start; logged per CSV row in `mode`):
+track })`) as the library docs prescribe. Test modes (choose before Start;
+logged per CSV row in `mode`):
 
 | mode | setup | what it answers |
 | --- | --- | --- |
@@ -265,15 +271,23 @@ mic track's own clock so dropped audio doesn't inflate the tempo. Test modes
 | **C** | AudioContext created with the mic track's reported sampleRate | removes WebKit resampling from the equation |
 | **D** | AudioContext created at 48000 | fixed-rate comparison |
 
+iPad measurements so far: ctx_rate = track_rate = 48000 in every mode and
+126 BPM in every mode — hence the time chain, not more context-rate variants.
+
 ### Calibrating against exact clicks (`click.html`)
 
 Open **click.html** on a *second* device (phone), volume up, place it near
-the iPad's mic, press ▶: it plays 1.2 kHz clicks every 500 ms — **120.0 BPM
-exactly**, scheduled on the AudioContext clock (≈1 ms scheduling error).
-Analyze it with the test page in each mode: lectura well above 126 or a
-klockkvot under ~0.95 in mode A that heals in C/D is the iPad timing bug
-caught red-handed; 120 ±2 everywhere means the analyzer is fine and the
-earlier error came from room/YouTube material.
+the iPad's mic:
+
+- **▶ Starta klick** — 1.2 kHz bursts every 500 ms, **120.0 BPM exactly**,
+  scheduled on the AudioContext clock (≈1 ms scheduling error).
+- **🎵 1000 Hz-ton** — a continuous exact 1000 Hz sine for the Tonperiod row:
+  the iPad measuring ~1000 Hz says its own chain is timed right; ~1050 Hz
+  says the *source* device plays 5 % fast. Run the same tone from a third
+  device (or the Android known-good) as a cross-control.
+
+Measure clicks + tone with the test page in each mode; the CSV rows carry
+all four time-chain values per reading.
 
 ### The CSV file
 
@@ -292,6 +306,10 @@ row per automatic reading (≈ every 0.5 s while playing):
 | `confidence` | library confidence 0–1 (blank when the library reports null, e.g. outside 90–180 BPM — a custom tempo range is deliberately not used, since it disables calibration) |
 | `candidates` | alternate tempos as `bpm:relation`, e.g. `61:half\|121:top` |
 | `kicks_5s` | kicks the analyzer heard in the last 5 s — tells a weak-but-real pulse apart from noise |
+| `clock_q` | klockkvot: delivered samples ÷ (ctx.sampleRate × real time), ~1.00 right / 0.95 = audio arrives slow |
+| `ctx_time_ratio` | `AudioContext.currentTime` ÷ real time |
+| `audio_time_ratio` | the analyzer's own believed audio time ÷ real time (valid while readings flow) |
+| `tone_hz` | frequency measured over the last batch of delivered samples (use the click.html 1000 Hz tone) |
 | `ref_bpm` / `dev_bpm` | entered reference tempo and `bpm − ref` |
 | `classification` | Rätt (±2), Nära (±5), Halv takt, Dubbel takt or Fel — vs the reference |
 | `tap_bpm` / `tap_vs_auto` | your tapping tempo and the `auto≈2×tapp` / `auto≈½×tapp` flag |

@@ -40,7 +40,11 @@
       cursor: pointer; touch-action: manipulation;
       user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
     }
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
+    @media (max-width: 420px) { .controls { grid-template-columns: 1fr; } }
     .run.stop { background: #6e2223; border-color: #a33; }
+    .run.tone { background: #1f4a80; border-color: #2a6cb8; }
+    .run.tone.stop { background: #6e2223; border-color: #a33; }
     .vol { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
     .vol input { width: 100%; }
     .status { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -62,7 +66,10 @@
 
   <div id="big" class="big">120,0 BPM</div>
 
-  <button id="toggle" class="run" type="button">▶ Starta klick</button>
+  <div class="controls">
+    <button id="toggle" class="run" type="button">▶ Starta klick</button>
+    <button id="tone-button" class="run tone" type="button">🎵 1000 Hz-ton</button>
+  </div>
 
   <div class="vol">
     <label for="vol">🔊</label>
@@ -75,6 +82,7 @@
   <script type="module">
     const ui = {
       toggle: document.getElementById('toggle'),
+      toneButton: document.getElementById('tone-button'),
       vol: document.getElementById('vol'),
       status: document.getElementById('status'),
       big: document.getElementById('big'),
@@ -83,12 +91,15 @@
     const INTERVAL_S = 0.5;    // 120.0 BPM exactly
     const LOOKAHEAD_S = 0.6;   // schedule this far ahead of ctx.currentTime
     const TICK_MS = 100;       // scheduler wake-up
+    const TONE_HZ = 1000;      // the calibration tone's exact frequency
 
     let ctx = null;
     let masterGain = null;
     let timer = null;
     let nextTime = 0;
     let clicks = 0;
+    let toneOsc = null;
+    let toneEnv = null;
 
     const vol = () => Number(ui.vol.value) / 100;
 
@@ -118,13 +129,19 @@
       }
     }
 
-    async function start() {
-      // Context + clicks start inside this click handler (autoplay policy).
+    function ensureContext() {
+      if (ctx) return;
       ctx = new AudioContext();
-      await ctx.resume();
       masterGain = ctx.createGain();
       masterGain.gain.value = vol();
       masterGain.connect(ctx.destination);
+    }
+
+    async function startClicks() {
+      stopTone(); // the two sources must never overlap
+      // Context + clicks start inside this click handler (autoplay policy).
+      ensureContext();
+      await ctx.resume();
       nextTime = ctx.currentTime + 0.15;
       clicks = 0;
       schedulerTick();
@@ -132,27 +149,74 @@
       ui.toggle.textContent = '■ Stoppa klick';
       ui.toggle.classList.add('stop');
       ui.big.classList.add('playing');
-      ui.status.textContent = 'Spelar — började just, 500 ms intervall (120,0 BPM exakt).';
+      ui.status.textContent = 'Klick igång — 500 ms intervall (120,0 BPM exakt).';
     }
 
-    function stop() {
+    function stopClicks() {
       if (timer != null) { clearInterval(timer); timer = null; }
-      // Disconnect kills every already-scheduled click instantly.
-      if (masterGain) { masterGain.disconnect(); masterGain = null; }
-      if (ctx) { void ctx.close().catch(() => {}); ctx = null; }
       ui.toggle.textContent = '▶ Starta klick';
       ui.toggle.classList.remove('stop');
-      ui.big.classList.remove('playing');
-      ui.status.textContent = `Stoppad. (Senaste omgången: ${clicks} klick.)`;
+      if (!toneOsc) {
+        ui.big.classList.remove('playing');
+        ui.status.textContent = `Stoppad. (Senaste omgången: ${clicks} klick.)`;
+      }
+    }
+
+    async function startTone() {
+      stopClicks();
+      ensureContext();
+      await ctx.resume();
+      // A pure, continuous 1000 Hz sine with a short fade-in. The analyzer
+      // page measures its frequency over real time: ~1000 Hz = the chain is
+      // timed right, ~1050 Hz = the SOURCE (this device) plays 5 % fast.
+      toneOsc = ctx.createOscillator();
+      toneOsc.type = 'sine';
+      toneOsc.frequency.value = TONE_HZ;
+      toneEnv = ctx.createGain();
+      toneEnv.gain.setValueAtTime(0.0001, ctx.currentTime);
+      toneEnv.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol()), ctx.currentTime + 0.05);
+      toneOsc.connect(toneEnv).connect(masterGain);
+      toneOsc.start();
+      ui.toneButton.textContent = '■ Stoppa ton';
+      ui.toneButton.classList.add('stop');
+      ui.big.textContent = `${TONE_HZ} Hz`;
+      ui.big.classList.add('playing');
+      ui.status.textContent = 'Ton igång — 1000,0 Hz. Mät på analyssidan: ~1000 Hz = din kedja timingar rätt, ~1050 Hz = den här enheten framför 5 % för snabbt.';
+    }
+
+    function stopTone() {
+      if (toneOsc) {
+        try {
+          toneEnv.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.02);
+          toneOsc.stop(ctx.currentTime + 0.1);
+        } catch { /* already gone */ }
+        toneOsc = null;
+        toneEnv = null;
+        ui.toneButton.textContent = '🎵 1000 Hz-ton';
+        ui.toneButton.classList.remove('stop');
+        ui.big.textContent = '120,0 BPM';
+        ui.big.classList.remove('playing');
+        if (!timer) ui.status.textContent = 'Stoppad.';
+      }
     }
 
     ui.toggle.addEventListener('click', async () => {
       ui.toggle.blur();
-      if (ctx) { stop(); return; }
+      if (timer) { stopClicks(); return; }
       try {
-        await start();
+        await startClicks();
       } catch (err) {
         ui.status.textContent = `Kunde inte starta ljudet: ${err instanceof Error ? err.message : err}. Ljud kräver att sidan körs via HTTPS/localhost.`;
+      }
+    });
+
+    ui.toneButton.addEventListener('click', async () => {
+      ui.toneButton.blur();
+      if (toneOsc) { stopTone(); return; }
+      try {
+        await startTone();
+      } catch (err) {
+        ui.status.textContent = `Kunde inte starta tonen: ${err instanceof Error ? err.message : err}.`;
       }
     });
 
