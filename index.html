@@ -94,7 +94,7 @@
     <div id="metro-controls">
       <div class="metro-row">
         <button id="metro-minus" class="btn btn-nudge" type="button" aria-label="Decrease tempo by 1 BPM">−</button>
-        <input id="metro-bpm-input" type="number" inputmode="numeric" min="30" max="200" step="1"
+        <input id="metro-bpm-input" type="number" inputmode="numeric" enterkeyhint="done" min="30" max="200" step="1"
                aria-label="Metronome BPM (30 to 200)" />
         <button id="metro-plus" class="btn btn-nudge" type="button" aria-label="Increase tempo by 1 BPM">+</button>
         <button id="metro-play" class="btn btn-play" type="button">▶ Start</button>
@@ -199,7 +199,15 @@
           <button id="help-auto" class="btn btn-small" type="button">Learn: Auto</button>
           <button id="help-metro" class="btn btn-small" type="button">Learn: the metronome</button>
           <button id="help-reference" class="btn btn-small" type="button">Learn: the reference BPM</button>
+          <button id="help-pedals" class="btn btn-small" type="button">Bluetooth pedal setup</button>
+          <button id="help-keys" class="btn btn-small" type="button">Keyboard shortcuts</button>
         </div>
+        <fieldset class="tour-method">
+          <legend>Preferred control method</legend>
+          <button id="help-method-touchscreen" class="btn btn-small" type="button" aria-pressed="true">Touchscreen</button>
+          <button id="help-method-keyboard" class="btn btn-small" type="button" aria-pressed="false">Keyboard</button>
+          <button id="help-method-pedals" class="btn btn-small" type="button" aria-pressed="false">Bluetooth foot pedals</button>
+        </fieldset>
         <label class="help-auto-show" for="help-auto-show">
           <input id="help-auto-show" type="checkbox" />
           <span>Show the introduction automatically at next start</span>
@@ -234,8 +242,17 @@
       doing, not by reading a manual.
     </p>
     <div class="welcome-actions">
-      <button id="welcome-start" class="btn btn-primary" type="button">Start</button>
+      <button id="welcome-continue" class="btn btn-primary" type="button">Continue</button>
       <button id="welcome-later" class="btn" type="button">Not now</button>
+    </div>
+    <div id="welcome-method" hidden>
+      <fieldset class="tour-method">
+        <legend>How will you control TapTempo?</legend>
+        <button id="welcome-method-touchscreen" class="btn btn-small" type="button" aria-pressed="true">Touchscreen</button>
+        <button id="welcome-method-keyboard" class="btn btn-small" type="button" aria-pressed="false">Keyboard</button>
+        <button id="welcome-method-pedals" class="btn btn-small" type="button" aria-pressed="false">Bluetooth foot pedals</button>
+      </fieldset>
+      <button id="welcome-start" class="btn btn-primary" type="button">Start introduction</button>
     </div>
     <div class="welcome-never-row">
       <button id="welcome-never" class="btn btn-small" type="button">Don't show again</button>

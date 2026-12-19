@@ -259,6 +259,7 @@ export function createTempoEngine({
 
     return {
       phase,
+      tapCount: taps.length,
       liveBpm,
       liveDeviation,
       referenceBpm: series.length > 0 ? series[0].bpm : null,
@@ -267,5 +268,16 @@ export function createTempoEngine({
     };
   }
 
-  return { tap, tick, reset, setReference, setSeries, applySettings, getState };
+  // The tour can temporarily borrow the engine even between taps.
+  function snapshotSession() {
+    return { series: getState().series, taps: [...taps], phase };
+  }
+
+  function restoreSession(snapshot) {
+    if (!setSeries(snapshot.series)) return;
+    taps = [...snapshot.taps];
+    phase = snapshot.phase;
+  }
+
+  return { tap, tick, reset, setReference, setSeries, applySettings, getState, snapshotSession, restoreSession };
 }

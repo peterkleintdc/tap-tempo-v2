@@ -53,6 +53,7 @@ body {
   height: 100dvh;
 
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   grid-template-areas:
     "header"
@@ -1163,6 +1164,118 @@ html:root {
   color: var(--green);
 }
 
+.tt-tour-checklist {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.tt-tour-checklist li::before {
+  content: "○ ";
+}
+
+.tt-tour-checklist .tt-done {
+  color: var(--green);
+}
+
+.tt-tour-checklist .tt-done::before {
+  content: "✓ ";
+}
+
+.tt-tour-keep {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+/* Keep the popover out of the gesture surfaces. Its measured height is
+   reserved in the same grid that lays out Tap and Metronome. */
+body.tt-tour-docked {
+  height: calc(var(--tt-tour-height, 100dvh) + var(--tt-tour-top, 0px));
+  padding-bottom: var(--tt-tour-reserve, 0px);
+}
+
+.tt-tour-docked .driver-popover.tt-popover {
+  position: fixed;
+  inset: auto !important;
+  left: 50% !important;
+  top: calc(var(--tt-tour-height, 100dvh) + var(--tt-tour-top, 0px) - 6px) !important;
+  transform: translate(-50%, -100%) !important;
+  width: min(calc(100vw - 16px), 380px);
+  max-width: none;
+  max-height: calc(var(--tt-tour-height, 100dvh) * 0.62);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px;
+}
+
+.tt-tour-docked .tt-popover .driver-popover-arrow {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .app-header {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .app-header > .btn,
+  .mode-tab {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+
+  .tt-tour-docked #history {
+    min-height: 0;
+  }
+
+  .tt-tour-docked #series-list {
+    min-height: 40px;
+  }
+
+  .tt-tour-docked #graph {
+    height: 96px;
+  }
+}
+
+.tt-tour-docked #tap-zone {
+  min-height: 0;
+  gap: 4px;
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  body.tt-tour-docked .app-header,
+  body.tt-tour-docked:not(.mode-metronome) #history {
+    display: flex;
+  }
+
+  body.tt-tour-docked .immersive-exit {
+    display: none;
+  }
+}
+
+.tt-tour-docked #tap-zone .bpm,
+.tt-tour-docked #metro-tapfield .bpm {
+  font-size: clamp(32px, 12vmin, 100px);
+}
+
+.tt-tour-compact .tt-popover .driver-popover-description {
+  line-height: 1.25;
+}
+
+.tt-tour-compact .tt-popover .driver-popover-footer {
+  position: sticky;
+  bottom: -8px;
+  background: var(--panel);
+}
+
+.tt-tour-compact.mode-metronome:has(#metro-bpm-input:focus) #auto-bar,
+.tt-tour-compact.mode-metronome:has(#metro-bpm-input:focus) .metro-audio {
+  display: none;
+}
+
 /* --- "Skip chapter": a discreet text link, never a competing button --- */
 
 .tt-tour-link {
@@ -1249,6 +1362,20 @@ html:root {
 
 .welcome-never-row .btn {
   color: var(--muted);
+}
+
+.tour-method {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.tour-method [aria-pressed="true"] {
+  border-color: var(--green);
 }
 
 /* --- Settings → Help & Introduction --- */

@@ -305,7 +305,14 @@ const ONBOARDING_STORAGE_KEY = 'tap-tempo-v2:onboarding:v1';
 export const DEFAULT_ONBOARDING_STATE = {
   completed: false,
   optedOut: false,
+  /* How the user wants to control TapTempo — chosen once after the
+     welcome screen, changeable in Settings → Help. 'touchscreen' is the
+     default: the main tour then never mentions pedals. Purely a
+     PRESENTATION choice — the app's capabilities never change. */
+  controlMethod: 'touchscreen', // 'touchscreen' | 'keyboard' | 'pedals'
 };
+
+const CONTROL_METHODS = ['touchscreen', 'keyboard', 'pedals'];
 
 /** Validate/sanitize unknown data into onboarding state (pure, tested). */
 export function parseOnboardingState(raw) {
@@ -313,6 +320,9 @@ export function parseOnboardingState(raw) {
   return {
     completed: o.completed === true,
     optedOut: o.optedOut === true,
+    controlMethod: CONTROL_METHODS.includes(o.controlMethod)
+      ? o.controlMethod
+      : DEFAULT_ONBOARDING_STATE.controlMethod,
   };
 }
 

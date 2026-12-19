@@ -60,6 +60,7 @@ export function createAutoBpm() {
   let audioContext = null;
   let running = false;
   let starting = false;
+  let startCancelled = false;
   let startedAt = 0;
   /** Have any reading / any kick arrived this run? (weak-signal decision) */
   const heard = { reading: false, kick: false };
@@ -170,6 +171,10 @@ export function createAutoBpm() {
       return { ok: false, error: { kind: 'starting', fatal: false, message: 'Already running or starting.' } };
     }
     starting = true;
+    startCancelled = false;
+    const checkCancelled = () => {
+      if (startCancelled) throw new Error('Microphone start cancelled');
+    };
     try {
       // 1. Library (usually already cached by a previous start).
       let createRealtimeBpmAnalyzer;
@@ -183,6 +188,7 @@ export function createAutoBpm() {
         );
       }
 
+      checkCancelled();
       // 2. The mic, with all "voice mode" processing explicitly off.
       if (!navigator.mediaDevices?.getUserMedia) {
         throw fail(
@@ -197,6 +203,7 @@ export function createAutoBpm() {
           autoGainControl: false,
         },
       });
+      checkCancelled();
       const [track] = stream.getAudioTracks();
 
       // 3. AudioContext created AND resumed inside this gesture (autoplay
@@ -207,9 +214,11 @@ export function createAutoBpm() {
       }
       audioContext = new Ctx();
       await audioContext.resume().catch(() => {});
+      checkCancelled();
 
       // 4. The analyzer at library defaults; liveInput follows the track.
       analyzer = await createRealtimeBpmAnalyzer(audioContext, { liveInput: track });
+      checkCancelled();
 
       // 5. Graph: mic → analyzer input. NO connect to destination.
       audioContext.createMediaStreamSource(stream).connect(analyzer.input);
@@ -246,6 +255,7 @@ export function createAutoBpm() {
       return { ok: true };
     } catch (error) {
       teardown(); // release whatever those steps already opened
+      if (startCancelled) return { ok: false };
       // The user-facing text comes from the kind's table when one exists
       // (all English strings in one place); anything the engine threw raw
       // is shown as-is, as a last resort.
@@ -262,6 +272,7 @@ export function createAutoBpm() {
 
   /** Stop and release the mic completely. Safe to call any time. */
   function stop() {
+    startCancelled = starting;
     teardown();
     emit('status', { status: 'stopped', reason: 'stopped', progress: null });
   }

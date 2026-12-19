@@ -29,45 +29,40 @@ them until you use the feature. All analysis runs **on-device**.
 
 ## Interactive introduction (onboarding)
 
-The tour teaches the real workflow by doing, in four chapters:
+Choose **Touchscreen**, **Keyboard**, or **Bluetooth foot pedals** after the
+welcome screen. Touchscreen is the default. The choice changes the
+instructions, and can be changed any time in **Settings → Help & Introduction**.
+
+The tour has 21 core steps in four chapters:
 
 1. **Tap: measure and compare** — tap (≥ 4 taps with a reading), watch the
    estimate stabilise, let a series lock, read the list + graph, make a
    second series and compare, try **Reset all**.
-2. **Auto (mic)** — the mic starts only when YOU press the 🎤 button
-   (denying permission is handled; no music is handled), read the result,
-   learn how tapping steers Auto to the double/half tempo, and switch the
-   right pedal's TAP/AUTO role from the chip.
-3. **The metronome** — navigate there (the tour warps only the view, never
-   play state — tabs, swipes and the view keys all stay live during the
-   chapter), type or tap a tempo, start the click, and rehearse the
-   on-stage loop: right pedal stop → keep tapping → restart with the left
-   pedal.
-4. **Back to Tap, with the reference** — return from the metronome (stop
-   it; the tab / swipe / context pedal all carry its BPM over as the
-   reference), then **tap a new tempo against that reference** and read
+2. **Auto (mic)** — start it yourself, read the status and confidence,
+   tap to guide the tempo interpretation, then stop to release the mic.
+   The tour can continue if permission is denied or there is no estimate.
+3. **The metronome** — switch views, enter an exact BPM, start and stop
+   playback, tap a new tempo on the stage, and start again.
+4. **Back to Tap, with the reference** — return with the metronome BPM as
+   the reference, then **tap a new tempo against that reference** and read
    your drift in the deviation line. The app shows the reference (Ref:),
    the measured BPM and the difference itself — the tour never invents
    numbers.
 
-Interactive steps advance on the APP'S OWN events (a valid measurement, a
-locked series, an auto reading, view changes, metronome start/stop) — but
-**nothing ever happens automatically**: completing a task shows a green
-**✓** with a short confirmation in the popover, and the user presses
-**Next** themself. Every step is built the same way — a short title, an
-explanation of the function, an explicit **"Your task: …"** line, a status
-row for interactive steps, and consistent **Back / Next / ✕ Close**
-buttons with **Next as the obvious way forward** ("Step X of 20" is
-always visible — the total is never hardcoded). Next works with or
-without a completed task and "Skip chapter" is a discreet text link, so
-no step can ever trap the user.
+On the navigation exercises, tabs, swipes and your configured view
+shortcuts all demonstrate the tempo handoff. Outside those exercises,
+view shortcuts keep their usual view-only behavior.
 
-![interactivity note] During the metronome and return chapters the tour
-frees the Driver.js overlay for the WHOLE page (`allowPageInteraction` —
-per step, restored automatically on every step change): tabs, swipes, the
-BPM row, ▶/■ and the pedals' on-screen targets all stay tappable while
-the dimmed overlay is still up. Other steps keep the focused overlay with
-only the highlighted element tappable.
+Tasks check the current app state and respond to app events. When the task
+is done, a green **✓** appears in place. Use **Back**, **Next**, **Close**,
+or **Skip chapter**; you can continue without completing an exercise.
+The Driver.js popover reserves space outside the gesture surfaces.
+
+Keyboard users get a short, rebindable shortcut guide. Pedal users are
+offered an optional chapter on system Bluetooth pairing, checking raw
+key codes, assigning keys, and practicing the on-stage workflow. Neither
+chapter is required for the core walkthrough. Both are also available
+individually from Help.
 
 The first launch shows a welcome dialog: **Start** / **Not now** (returns
 next start) / **Don't show again**. The tour NEVER auto-shows again after
@@ -76,21 +71,21 @@ Help.
 
 Data safety, by design:
 
-- Before the tour, the app snapshots your series / auto graph points /
-  metronome tempo / pedal role, and on EVERY exit (finish, ✕ quit,
-  chapter abortion) it restores exactly that — the tour's temporary
-  measurements are discarded, your settings are never touched.
-- Only a **Reset all you press yourself** during the tour does what it
-  always does: the tour does not second-guess a deliberate reset.
-- Quitting at any moment stops Auto (releases the mic), stops a playing
-  metronome, restores the pedal role and clears every tour timer.
+- The tour normally restores your pre-tour measurements (including a
+  series in progress), Auto history, metronome tempo, and pedal role.
+  **Reset all** clears the practice session; your original session comes
+  back when you leave. On the completion screen, check **Keep this practice
+  session instead of restoring the original** and press **Start using
+  TapTempo** to keep the practice measurements and metronome tempo.
+- Explicit changes saved in Settings, such as key bindings, are kept.
+  Quitting stops the microphone and the metronome.
 - Technically: the tour lives in `js/onboarding.js`, uses Driver.js
   (pinned 1.14.0, MIT, lazy-loaded from jsDelivr with its stylesheet) and
-  periodically feeds on the SAME events the app UI uses, so the demo is
+  responds to the same events the app UI uses, so the demo is
   the real thing. The pure parts (step script, restore decision, storage
   parsing) are unit-tested in `tests/onboarding.test.js`, and the tour
   state machine is exercised headless in `tests/onboarding.tour.test.js`
-  (14 scenarios) with the same surprise-free event feeds.
+  with simulated app events.
 
 ## How to use
 
@@ -397,14 +392,15 @@ Tips:
 - **Keyboard & Pedals** — rebindable actions (defaults: ↓ tap/stop,
   ↑ context action, ← / → views; see the section above). Applies on
   **Save**; stored under its own versioned `localStorage` key.
-- **Help & Introduction** — re-run the interactive introduction (full or
-  chapter by chapter), and the **Show the introduction automatically at
-  next start** toggle that re-activates it after a "Don't show again".
+- **Help & Introduction** — re-run the full introduction, open any
+  chapter on its own, change your preferred control method, or toggle
+  **Show the introduction automatically at next start**.
   (A "rehearsal room video" section is reserved for a future release.)
 
 Settings persist in `localStorage`. **Series are never persisted** — a fresh
-session starts with an empty history. The onboarding record (completed /
-opted-out) has its own versioned key, `tap-tempo-v2:onboarding:v1`.
+session starts with an empty history. The onboarding record (completion,
+auto-show preference, and control method) has its own versioned key,
+`tap-tempo-v2:onboarding:v1`.
 
 ## Run it locally
 
@@ -426,10 +422,21 @@ settings validation, onboarding script/restore rules) plus a headless
 tour-machine suite (timers, gates, chapter duties, cleanup):
 
 ```sh
-npm test                       # node tests/tempo.test.js + metronome + onboarding ×2
+npm test
 ```
 
 or open `tests/tests.html` in the browser while the server is running.
+
+For the optional Chromium walkthrough at mobile viewport sizes, run
+`PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tests/onboarding.browser.mjs`
+with Playwright installed outside the project. It uses `http://localhost:8000/`
+by default; set `TAPTEMPO_URL` if the static server uses a different address.
+
+For Android device verification, exercise the tour at 320–400 CSS px:
+enter a BPM with the numeric keyboard open, try both Go/Done and Back, and
+confirm the first stage tap registers without reopening the keyboard.
+Also check microphone permission denial and release on exit, and try the
+optional setup and practice chapter with a paired Bluetooth pedal.
 
 ## Live BPM experiment (`auto-bpm-test.html`)
 

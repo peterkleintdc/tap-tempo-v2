@@ -177,6 +177,21 @@ test('engine: the rolling window slides — early taps stop mattering', () => {
   assertClose(engine.getState().liveBpm, 120, 1);
 });
 
+test('engine: a tour can restore a series in progress without keeping practice taps', () => {
+  const engine = createTempoEngine();
+  engine.tap(0);
+  engine.tap(500);
+  const original = engine.snapshotSession();
+  engine.reset();
+  engine.tap(650);
+  engine.tap(1050);
+  engine.restoreSession(original);
+  assert(engine.getState().liveBpm === 120);
+  assert(engine.getState().tapCount === 2);
+  engine.tap(1000);
+  assert(engine.getState().liveBpm === 120);
+});
+
 test('engine: reset clears series, reference and phase', () => {
   const engine = createTempoEngine({ timeoutMs: 1000 });
   [0, 500, 1000].forEach((t) => engine.tap(t));

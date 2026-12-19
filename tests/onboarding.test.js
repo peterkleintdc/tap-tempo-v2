@@ -1,9 +1,10 @@
 /**
- * Onboarding (guided tour) suite — the PURE parts:
- * - the versioned onboarding storage record + the auto-show decision,
+ * Onboarding v2 suite — the PURE parts:
+ * - the versioned onboarding record (completed / optedOut / controlMethod),
  * - planRestore(): the data-isolation rule around tour measurements,
- * - buildTourSteps(): the full tour script, incl. chapter-table sanity,
- * - tempo.js setSeries(): restoring a pre-tour series snapshot.
+ * - buildTourSteps(): the step script per control method (state-aware
+ *   texts are functions reading live state — only shapes are pinned here),
+ * - chapterIndex(): derived chapter table (no hardcoded step numbers).
  *
  * Runs headless with `node tests/onboarding.test.js` (npm test) and in
  * the browser via tests/runner.js.
@@ -15,16 +16,26 @@ import {
   shouldAutoShowOnboarding,
   loadOnboardingState,
 } from '../js/settings.js';
-import { planRestore, buildTourSteps, ONBOARDING_CHAPTERS } from '../js/onboarding.js';
-import { createTempoEngine } from '../js/tempo.js';
+import { planRestore, buildTourSteps, chapterIndex, ONBOARDING_CHAPTERS } from '../js/onboarding.js';
 
 /* ---------------- onboarding storage record ---------------- */
 
 test('onboarding state: junk input falls back to defaults', () => {
   for (const junk of [null, undefined, 'yes', 41, [], true, { completed: 'true', optedOut: 1 }]) {
     const parsed = parseOnboardingState(junk);
-    assert(parsed.completed === false && parsed.optedOut === false, `junk ${JSON.stringify(junk)} must sanitize to defaults, got ${JSON.stringify(parsed)}`);
+    assert(
+      parsed.completed === false && parsed.optedOut === false &&
+        parsed.controlMethod === 'touchscreen',
+      `junk ${JSON.stringify(junk)} must sanitize to defaults, got ${JSON.stringify(parsed)}`,
+    );
   }
+});
+
+test('onboarding state: controlMethod whitelist — unknown values fall back', () => {
+  assert(parseOnboardingState({ controlMethod: 'pedals' }).controlMethod === 'pedals');
+  assert(parseOnboardingState({ controlMethod: 'keyboard' }).controlMethod === 'keyboard');
+  assert(parseOnboardingState({ controlMethod: 'joystick' }).controlMethod === 'touchscreen',
+    'a non-whitelisted method never enters the state');
 });
 
 test('onboarding state: strict booleans survive', () => {
@@ -36,8 +47,8 @@ test('onboarding state: strict booleans survive', () => {
 test('onboarding state: blocked storage fails silent to defaults', () => {
   // No localStorage in the headless runner (Node) — must never throw.
   const state = loadOnboardingState();
-  assert(state.completed === false && state.optedOut === false,
-    'no storage → defaults');
+  assert(state.completed === false && state.optedOut === false);
+  assert(state.controlMethod === 'touchscreen');
 });
 
 test('auto-show: only users without completion AND without opt-out see it', () => {
@@ -67,185 +78,119 @@ test('planRestore: pre-tour data comes back after the tour', () => {
   assert(planRestore(SNAPSHOT, false) === 'restore');
 });
 
-test('planRestore: the user\u2019s own Reset all wins — no resurrection', () => {
+test('planRestore: the user must explicitly keep practice changes to skip restoring', () => {
   assert(planRestore(SNAPSHOT, true) === 'discard');
 });
 
-/* ---------------- tour script + chapter table ---------------- */
+/* ---------------- tour script per control method ---------------- */
 
-const steps = buildTourSteps();
+test('tour script: step counts per control method (final bubble included)', () => {
+  assert(buildTourSteps().length === 22, 'touchscreen: 21 workflow steps + final');
+  assert(buildTourSteps({ controlMethod: 'keyboard' }).length === 24, 'keyboard: + shortcuts chapter');
+  assert(buildTourSteps({ controlMethod: 'pedals' }).length === 27, 'pedals: + setup chapter');
+});
 
-test('tour script: every step has a title and a description', () => {
-  for (const [index, step] of steps.entries()) {
-    assert(typeof step.title === 'string' && step.title.length > 0, `step ${index} title`);
-    assert(typeof step.description === 'string' && step.description.length > 0, `step ${index} description`);
+test('tour script: touch texts never mention pedals; pedal texts do the setup', () => {
+  const touch = buildTourSteps();
+  for (const [index, step] of touch.entries()) {
+    const text = `${step.title} ${step.description} ${step.task ?? ''}`.toLowerCase();
+    assert(!text.includes('pedal'), `touchscreen step ${index} must not mention pedals: "${text}"`);
+  }
+  const pedals = buildTourSteps({ controlMethod: 'pedals' });
+  const pairing = pedals.find((s) => s.id === 'ped-connect');
+  assert(pairing, 'pedals tail exists');
+  assert(pairing.description.toLowerCase().includes('pair'), 'pairing is explained');
+  assert(pedals.find((s) => s.id === 'ped-practice').checklist?.length === 5,
+    'the practice step has its 5-item checklist');
+});
+
+test('tour script: keyboard texts embed the ACTUAL configured keys', () => {
+  const keys = buildTourSteps({
+    controlMethod: 'keyboard',
+    tapKey: 'SPC',
+    contextKey: 'K',
+    prevKey: 'N',
+    nextKey: 'M',
+    autoKey: 'Z',
+    resetKey: 'X',
+  });
+  const overview = keys.find((s) => s.id === 'keys-overview');
+  assert(overview.description.includes('SPC') && overview.description.includes('K'),
+    'tap/context keys read live');
+  assert(overview.description.includes('Z') && overview.description.includes('X'),
+    'auto/reset keys read live');
+  assert(overview.description.includes('N') && overview.description.includes('M'),
+    'view keys read live');
+});
+
+test('chapter table: start indexes are DERIVED per control method', () => {
+  const touch = buildTourSteps();
+  assert(chapterIndex(touch, 'tap') === 0);
+  assert(chapterIndex(touch, 'auto') === 9, 'after the 9 tap-chapter steps');
+  assert(chapterIndex(touch, 'metronome') === 13, 'after the 4 auto steps');
+  assert(chapterIndex(touch, 'reference') === 19, 'after the 6 metronome steps');
+  assert(chapterIndex(touch, 'pedals') === null, 'no pedals chapter for touch users');
+  const pedals = buildTourSteps({ controlMethod: 'pedals' });
+  assert(chapterIndex(pedals, 'pedals') === 21, 'pedal tail starts right after the main flow');
+  const keys = buildTourSteps({ controlMethod: 'keyboard' });
+  assert(chapterIndex(keys, 'keys') === 21);
+});
+
+test('chapter table: every main chapter id has a Help label', () => {
+  const ids = ONBOARDING_CHAPTERS.map((c) => c.id);
+  for (const required of ['tap', 'auto', 'metronome', 'reference', 'pedals', 'keys']) {
+    assert(ids.includes(required), `${required} present`);
+  }
+  for (const chapter of ONBOARDING_CHAPTERS) {
+    assert(typeof chapter.label === 'string' && chapter.label.length > 0, `${chapter.id} label`);
   }
 });
 
-test('tour script: only the final step skips the element highlight', () => {
-  const finals = steps.filter((s) => s.element === undefined);
-  assert(finals.length === 1, `exactly one elementless (centered) step, got ${finals.length}`);
-  assert(finals[0] === steps[steps.length - 1], 'the centered step is last');
+test('tour script: interactive steps carry a task; explanatory steps none', () => {
+  for (const [index, step] of buildTourSteps().entries()) {
+    if (step.gate || step.checklist) {
+      assert(typeof step.task === 'string' && step.task.length > 0, `step ${index} task`);
+    } else {
+      // No green check without an actual task to complete.
+      assert(step.task === undefined, `step ${index} is explanatory: no task`);
+    }
+  }
 });
 
-test('tour script: the interactive gates exist', () => {
+test('tour script: unique gates + the state-aware completion map', () => {
+  const steps = buildTourSteps();
   const gateIds = steps.map((s) => s.gate).filter(Boolean);
-  // Tap 4×, series lock, second series, Reset, auto on, reading,
-  // tap-to-steer, pedal flip, navigate, start, stop→tap, return-to-Tap,
-  // compare-with-reference.
-  assert(gateIds.length >= 13, `expected at least 13 gated steps, got ${gateIds.length}`);
   assert(new Set(gateIds).size === gateIds.length, 'gate ids are unique');
+  // The two-phase steer confirmation and state-aware texts are functions:
+  const steer = steps.find((s) => s.id === 'auto-steer');
+  assert(typeof steer.done === 'function', 'steer done adapts (taps vs confirmed)');
+  assert(typeof steps.find((s) => s.id === 'tap-first').done === 'function',
+    'first measurement reports the REAL bpm');
+  assert(typeof steps.find((s) => s.id === 'compare-reference').done === 'function',
+    'compare reports ref/measured/deviation');
+  assert(typeof steps.find((s) => s.id === 'bpm-display').describe === 'function',
+    'bpm display text is state-aware');
 });
 
-test('tour script: the metronome + return chapters keep the page interactive', () => {
-  // Tabs, swipes, the BPM row and play/stop must stay tappable while
-  // those steps run: driver frees the overlay exactly when
-  // allowPageInteraction is set for the active step.
+test('tour script: metronome + return chapters keep the page interactive', () => {
+  const steps = buildTourSteps();
   for (const step of steps) {
-    const interactive = step.chapter === 'metronome' || step.chapter === 'reference';
+    const interactive =
+      step.chapter === 'metronome' ||
+      step.chapter === 'reference' ||
+      // Help-Auto-with-tap: the tap area stays fully interactive and the
+      // popover must not block touches anywhere near it.
+      step.id === 'auto-steer' || step.element === '#graph';
     assert(Boolean(step.allowPageInteraction) === interactive,
       `${step.id ?? 'final'} page interaction must be ${interactive}`);
   }
 });
 
-test('tour script: chapter 4 walks return + reference comparison', () => {
-  const back = steps.find((s) => s.id === 'nav-back');
-  const compare = steps.find((s) => s.id === 'compare-reference');
-  assert(back.chapter === 'reference' && compare.chapter === 'reference');
-  assert(back.task.includes('Stop the metronome'), 'Step A asks to stop and return');
-  assert(back.gate === 'returnToTap');
-  assert(compare.task.toLowerCase().includes('faster or slower'),
-    'Step B asks for a drift measurement');
-  assert(compare.gate === 'compared');
-  // The final bubble closes the reference story:
-  const final = steps[steps.length - 1];
-  assert(final.description.includes('transfer tempo to and from the metronome'),
-    'the celebration mentions the metronome handoff');
-});
-
-test('tour script: 20 steps — chapter 4 gained one, the counter is dynamic', () => {
-  // Eight chapter-1 steps + four auto + five metronome + two reference
-  // + one final. The UI never hardcodes the number: progressText is
-  // "{{current}} of {{total}}", so "Step X of 20" updates itself.
-  assert(steps.length === 20, `expected 20 steps, got ${steps.length}`);
-});
-
-test('tour script: interactive steps carry a task + confirmation, explanatory steps none', () => {
-  for (const [index, step] of steps.entries()) {
-    if (step.gate) {
-      assert(typeof step.task === 'string' && step.task.length > 0, `step ${index} task`);
-      assert(typeof step.done === 'string' && step.done.length > 0, `step ${index} done text`);
-    } else {
-      // §4: no green check without an actual task to complete.
-      assert(step.task === undefined && step.done === undefined,
-        `step ${index} is explanatory: no task/done fields`);
-    }
-  }
-});
-
-test('tour script: chapter table matches the actual step chapters', () => {
-  // Each chapter's startStep MUST point at the FIRST step of its chapter.
-  for (const chapter of ONBOARDING_CHAPTERS) {
-    const first = steps.findIndex((s) => s.chapter === chapter.id);
-    assert(chapter.startStep === first,
-      `${chapter.id} starts at ${chapter.startStep}, first "tap"-chapter step is ${first}`);
-  }
-  // Non-chapter steps: only the final celebration.
-  const outsiders = steps
-    .map((s, i) => [s.chapter, i])
-    .filter(([chapter]) => chapter === null || chapter === undefined)
-    .map(([, i]) => i);
-  assert(outsiders.every((i) => i === steps.length - 1),
-    `only the last step is outside a chapter, got ${outsiders}`);
-});
-
-test('tour script: texts embed the CURRENT bindings and settings', () => {
-  const custom = buildTourSteps({
-    tapKey: 'SPC',
-    contextKey: 'K',
-    greenBpm: 3,
-    yellowBpm: 7,
-    timeoutSeconds: 5,
-  });
-  assert(custom.find((s) => s.id === 'tap-first').description.includes('SPC'),
-    'tap key label baked in');
-  assert(custom.find((s) => s.id === 'metro-stop-retap').description.includes('K'),
-    'context key label baked in');
-  assert(custom.find((s) => s.id === 'metro-stop-retap').description.includes('SPC'),
-    'tap key label baked into the stage loop');
-  assert(custom[2].description.includes('±3'), 'green threshold baked in');
-  assert(custom[2].description.includes('±7'), 'yellow threshold baked in');
-  assert(custom.find((s) => s.id === 'series-lock').task.includes('5 seconds'),
-    'live timeout baked into the task text');
-});
-
-/* ---------------- tempo.js setSeries (snapshot restore) ---------------- */
-
-test('setSeries: restores a getState() snapshot exactly', () => {
-  const engine = createTempoEngine();
-  engine.tap(0);
-  engine.tap(700);
-  engine.tap(1400);
-  engine.tick(6400); // lock series 1
-  engine.tap(6400);
-  engine.tap(7100);
-  engine.tick(12100); // lock series 2
-
-  const snapshot = engine.getState().series.map(({ n, bpm, deviation }) => ({ n, bpm, deviation }));
-  const fresh = createTempoEngine();
-  fresh.tap(0);
-  fresh.tap(400); // junk series in the way
-  assert(fresh.setSeries(snapshot) === true);
-  const restored = fresh.getState();
-  assert(restored.phase === 'locked', 'restored series list is locked');
-  assert(restored.series.length === 2, 'both series are back');
-  assert(restored.series[1].bpm === snapshot[1].bpm, 'BPMs survive');
-  assert(restored.referenceBpm === snapshot[0].bpm, 'reference is series 1');
-  assert(restored.series[1].deviation === snapshot[1].deviation, 'deviation survives');
-});
-
-test('setSeries: empty list clears the engine back to idle', () => {
-  const engine = createTempoEngine();
-  engine.setReference(120);
-  assert(engine.setSeries([]) === true);
-  const state = engine.getState();
-  assert(state.phase === 'idle' && state.series.length === 0);
-});
-
-test('setSeries: extra fields (rating) are ignored, junk rejected untouched', () => {
-  const engine = createTempoEngine();
-  engine.setReference(120);
-  const before = engine.getState();
-
-  assert(engine.setSeries([{ n: 1, bpm: 100, deviation: null, rating: 'green' }]) === true);
-  assert(engine.getState().series[0].bpm === 100);
-
-  engine.setSeries([{ n: 1, bpm: 120, deviation: null }]);
-  const junkBatches = [
-    'nope', // not an array
-    [{ n: 0, bpm: 100, deviation: null }], // n must be >= 1
-    [{ n: 1, bpm: 0, deviation: null }], // bpm must be > 0
-    [{ n: 1, bpm: 'x', deviation: null }], // bpm must be numeric
-    [{ n: 2, bpm: 100, deviation: null }], // sequence must start at 1
-    [{ n: 1, bpm: 100, deviation: null }, { n: 3, bpm: 100, deviation: 0 }], // gap
-    [{ n: 1, bpm: 100, deviation: null }, { n: 2 }], // missing second row values
-  ];
-  for (const junk of junkBatches) {
-    assert(engine.setSeries(junk) === false, `junk batch rejected: ${JSON.stringify(junk)}`);
-  }
-  const after = engine.getState();
-  assert(after.referenceBpm === before.referenceBpm, 'state untouched by rejected batches');
-});
-
-test('setSeries: a restored list keeps accepting new compared series', () => {
-  const engine = createTempoEngine();
-  assert(engine.setSeries([{ n: 1, bpm: 120, deviation: null }]) === true);
-  engine.tap(0);
-  engine.tap(600); // 100 BPM — deviates -20 from the 120 reference
-  engine.tick(3600);
-  const state = engine.getState();
-  assert(state.series.length === 2, 'the restored reference counts');
-  assert(state.series[1].deviation === -20, 'deviation measured against the restored reference');
+test('tour script: final bubble closes the story; no element, last position', () => {
+  const steps = buildTourSteps();
+  const finals = steps.filter((s) => s.element === undefined && !s.chapter);
+  assert(finals.length === 1 && finals[0] === steps[steps.length - 1], 'single centered final');
+  assert(finals[0].description.includes('transfer tempo'), 'completion text complete');
 });
 
 report('onboarding');

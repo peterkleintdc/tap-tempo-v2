@@ -210,13 +210,14 @@ function eventClockMs(event) {
 }
 
 function handleTap(now) {
+  const previousAutoBpm = autoUi.display?.bpm;
   lastTapMs = now;
   engine.tap(now);
   renderAll();
   // A first live BPM exists from the second tap on — until then there is
   // nothing provisional to animate.
   if (lastState.liveBpm != null) ensurePulseLoop();
-  onboarding.notify({ type: 'tap' }); // the guided tour counts real taps
+  onboarding.notify({ type: 'tap', previousAutoBpm });
 }
 
 function handleReset() {
@@ -242,23 +243,25 @@ function handleReset() {
    flips the view — play state, series and the metronome BPM stay exactly
    as they are (spec: navigating must never start or stop the metronome). */
 
-function setMode(next, { navigation = false } = {}) {
+function setMode(next, { navigation = false, action } = {}) {
   if (next === currentMode) return;
 
   // Bail out of any open overlay first — #history (its host) may vanish.
   if (els.graphDialog.open) els.graphDialog.close();
 
+  let handoffBpm;
   if (!navigation) {
     if (next === 'metronome') {
       metronome.setBpm(metronomeBpmOnSwitch({
         referenceBpm: engine.getState().referenceBpm,
-        savedBpm: metroSettings.bpm,
+        savedBpm: onboarding.isActive() ? metronome.getBpm() : metroSettings.bpm,
       }));
       metroRoll.reset();
     } else {
-      if (metronome.isPlaying()) stopMetronome(); // playing → stop silently
+      if (metronome.isPlaying() || metroStart) stopMetronome();
       engine.reset();
-      engine.setReference(metronome.getBpm());
+      handoffBpm = metronome.getBpm();
+      engine.setReference(handoffBpm);
       metroRoll.reset();
     }
   }
@@ -275,7 +278,7 @@ function setMode(next, { navigation = false } = {}) {
   } else {
     updateMetroBpmDisplay();
   }
-  onboarding.notify({ type: 'mode' }); // the tour follows view changes
+  onboarding.notify({ type: 'mode', handoffBpm, action });
 }
 
 /* ---------- Mode swipe + tempo taps (shared gesture surfaces) ----------
@@ -368,7 +371,7 @@ bindModeSwipe(els.metroTapfield, (t) => metroTempoTap(t));
 /** Persist + apply + display. Every tempo path funnels through here. */
 function applyMetroBpm(bpm) {
   metronome.setBpm(bpm);
-  if (metroSettings.bpm !== bpm) {
+  if (!onboarding.isActive() && metroSettings.bpm !== bpm) {
     metroSettings.bpm = bpm;
     saveMetronomeSettings(metroSettings); // last metronome tempo persists
   }
@@ -404,8 +407,12 @@ async function metroTempoTap(now) {
 function registerMetroTap(now) {
   metroRoll.tap(now);
   const bpm = metroRoll.getBpm(); // null until the 3rd tap (spec)
-  if (bpm != null) applyMetroBpm(bpm);
-  else updateMetroBpmDisplay();
+  if (bpm != null) {
+    applyMetroBpm(bpm);
+    onboarding.notify({ type: 'metro-tap' }); // tour: tap-to-set task
+  } else {
+    updateMetroBpmDisplay();
+  }
 }
 
 function showMetroHint() {
@@ -458,25 +465,39 @@ function updatePlayButton() {
   els.metroPlay.classList.toggle('playing', playing);
 }
 
-function stopMetronome() {
+let metroStart;
+function stopMetronome(action) {
+  metroStart = null;
   metronome.stop();
   stopBeatLoop();
   updatePlayButton();
-  onboarding.notify({ type: 'metro-stop' }); // tour: stop→tap→start chapter
+  onboarding.notify({ type: 'metro-stop', action });
 }
 
-async function startMetronome() {
+async function startMetronome(action) {
+  if (metroStart) return;
+  const request = {};
+  metroStart = request;
   metroRoll.reset();
   // Auto → Metronome (spec): starting the click consumes the CURRENT auto
   // tempo (captured + rounded before the mic drops) and ALWAYS stops auto
   // — the click would dominate the analysis, and the mic must be off
   // while the metronome plays. No auto value → nothing changes here.
   const autoNow = autoEngine.isRunning() ? currentAutoDisplay(nowMs()) : null;
-  if (autoEngine.isRunning()) stopAutoEngine();
+  if (autoEngine.isRunning() || autoEngine.isStarting()) stopAutoEngine();
   if (autoNow != null) {
     applyMetroBpm(clampBpm(autoNow.bpm)); // same rounding as a tap tempo
   }
-  const state = await metronome.start();
+  // Unlock from the gesture, but don't schedule playback if the user
+  // closed the tour (or stopped) while audio was being unlocked.
+  let state = await metronome.ensureAudio();
+  if (metroStart !== request) return;
+  if (state === 'running') state = await metronome.start();
+  if (metroStart !== request) {
+    if (!metroStart && metronome.isPlaying()) stopMetronome();
+    return;
+  }
+  metroStart = null;
   if (state !== 'running') {
     // Autoplay policy or Silent-mode block: keep everything visible but
     // explain — never leave the user tapping a dead-silent metronome.
@@ -486,22 +507,22 @@ async function startMetronome() {
   hideMetroHint();
   updatePlayButton();
   startBeatLoop();
-  onboarding.notify({ type: 'metro-start' }); // tour: start chapter
+  onboarding.notify({ type: 'metro-start', action });
 }
 
-async function metroLeftAction() {
+async function metroLeftAction(action) {
   if (metronome.isPlaying()) {
     // Stop + return to Tap mode: the metronome BPM becomes the reference.
-    stopMetronome();
-    setMode('tap');
+    stopMetronome(action);
+    setMode('tap', { action });
   } else {
-    await startMetronome();
+    await startMetronome(action);
   }
 }
 
 els.metroPlay.addEventListener('click', async () => {
   els.metroPlay.blur(); // keep pedal arrows alive for the keydown router
-  if (metronome.isPlaying()) stopMetronome();
+  if (metronome.isPlaying() || metroStart) stopMetronome();
   else await startMetronome();
 });
 
@@ -541,16 +562,27 @@ for (const button of [els.metroPlay, els.metroMute]) {
   button.addEventListener('click', () => button.blur());
 }
 
-els.metroBpmInput.addEventListener('change', () => {
-  // Clamps through applyMetroBpm → parseSettings-equivalent for the range.
-  applyMetroBpm(clampBpm(els.metroBpmInput.value));
-  // Enter/Go commits but LEAVES focus: with the keyboard hidden (Back) a
-  // still-focused editor is exactly what makes Chrome Android re-open it
-  // on the next stage tap instead of registering the tap. Release here so
-  // "Enter → keyboard closes → tap the stage" is the normal flow.
-  els.metroBpmInput.blur();
-});
+let committingMetroBpm = false;
+function commitMetroBpmInput() {
+  // Explicit Enter and the browser's change event share the same commit.
+  // Blurring from Enter can synchronously fire change again.
+  if (committingMetroBpm) return;
+  committingMetroBpm = true;
+  try {
+    applyMetroBpm(clampBpm(els.metroBpmInput.value));
+    els.metroBpmInput.blur();
+    onboarding.notify({ type: 'metro-bpm' });
+  } finally {
+    committingMetroBpm = false;
+  }
+}
+els.metroBpmInput.addEventListener('change', commitMetroBpmInput);
 els.metroBpmInput.addEventListener('blur', () => updateMetroBpmDisplay());
+els.metroBpmInput.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  commitMetroBpmInput();
+});
 
 els.metroVolume.addEventListener('input', () => {
   const volume = Number(els.metroVolume.value) / 100;
@@ -677,6 +709,7 @@ autoEngine.on('status', ({ status }) => {
   autoUi.status = status === 'stopped' ? 'off' : status;
   renderAll();
   updateAutoUi();
+  onboarding.notify({ type: 'auto' });
 });
 
 autoEngine.on('locked', () => {
@@ -746,7 +779,7 @@ function keyTapStop(event) {
       // STOP + this same press becomes tap #1 of a NEW series (spec):
       // the next presses keep building the series, the metronome stays
       // stopped until the user explicitly asks for it.
-      stopMetronome();
+      stopMetronome('tapStop');
       metroRoll.reset();
       registerMetroTap(now);
       return;
@@ -767,7 +800,7 @@ function keyContextAction() {
   if (currentMode === 'metronome') {
     // Playing → stop & return to Tap/Auto with the metronome BPM as the
     // reference (existing metroLeftAction semantics). Stopped → start.
-    metroLeftAction();
+    metroLeftAction('contextAction');
     return;
   }
   resetAllAction(); // full reset: auto off + mic released + metro stopped
@@ -778,7 +811,7 @@ function navigate(step) {
   const idx = KEY_VIEWS.indexOf(currentMode);
   if (idx === -1) return;
   const next = KEY_VIEWS[(idx + step + KEY_VIEWS.length) % KEY_VIEWS.length];
-  setMode(next, { navigation: true });
+  setMode(next, { navigation: !onboarding.usesNavigationHandoff() });
 }
 
 /** Show/hide graph (voluntary): toggles the enlarged graph dialog. */
@@ -866,6 +899,14 @@ function isFormTarget(event) {
 }
 
 document.addEventListener('keydown', (event) => {
+  if (onboarding.isVerifyingPedals() && !event.repeat && !isFormTarget(event) &&
+      !['Tab', 'Escape'].includes(event.code)) {
+    // Verification reports the raw code without triggering its binding
+    // (a mapped context action could otherwise wipe the practice data).
+    onboarding.notify({ type: 'pedal-press', code: event.code });
+    event.preventDefault();
+    return;
+  }
   // Key learning (inside Settings) swallows the key: it is captured for
   // assignment and must NOT also run its old binding.
   if (els.settingsDialog.open) {
@@ -1043,6 +1084,7 @@ function saveFromInputsAndClose() {
   saveKeysSettings(stagedKeys);
   updatePedalIndicator(); // the tapStop key name may have changed
   renderAll();
+  onboarding.notify({ type: 'keys' }); // tour: keyboard/pedal configure task
   els.settingsDialog.close();
 }
 
@@ -1250,6 +1292,9 @@ els.keysDefaults.addEventListener('click', () => {
 // Leaving the dialog any other way (Cancel button, Esc, backdrop) drops
 // the staged edits — nothing was persisted, so nothing must stick.
 els.settingsDialog.addEventListener('close', () => {
+  // Native dialogs restore focus to the opener after closing. Leaving
+  // that button focused would swallow the tour's pedal/keyboard input.
+  els.settingsButton.blur();
   cancelKeyLearning();
   hideKeyConflict();
 });
@@ -1352,7 +1397,14 @@ const onboarding = createOnboarding({
 
   /* --- reads (live, never stale) --- */
   getEngineState: () => engine.getState(),
-  getAutoSnapshot: () => ({ running: autoEngine.isRunning() }),
+  getAutoSnapshot: () => ({
+    running: autoEngine.isRunning(),
+    starting: autoEngine.isStarting(),
+    status: autoUi.status,
+    confidence: autoUi.confidence,
+    analyzedBpm: autoUi.reading?.bpm,
+    display: autoUi.display, // { bpm, viaTap, label } | null — tap steering
+  }),
   getCurrentMode: () => currentMode,
   isMetronomePlaying: () => metronome.isPlaying(),
   getMetronomeBpm: () => metronome.getBpm(),
@@ -1361,7 +1413,7 @@ const onboarding = createOnboarding({
     green: settings.greenThreshold,
     yellow: settings.yellowThreshold,
   }),
-  getTimeoutSeconds: () => Math.round(settings.timeoutMs / 1000),
+  getTimeoutSeconds: () => settings.timeoutMs / 1000,
   keyLabel: (actionId) => {
     const code = keyRouter.getMapping()[actionId];
     return code ? shortKeyLabel(code) : null;
@@ -1370,10 +1422,10 @@ const onboarding = createOnboarding({
   /* --- existing actions (one shared path, no forks) --- */
   setPedalBehavior,
   stopAuto: () => {
-    if (autoEngine.isRunning()) stopAutoEngine();
+    if (autoEngine.isRunning() || autoEngine.isStarting()) stopAutoEngine();
   },
   stopMetronomeIfPlaying: () => {
-    if (metronome.isPlaying()) stopMetronome();
+    if (metronome.isPlaying() || metroStart) stopMetronome();
   },
   goToView: (mode) => {
     // navigation:true flips the view ONLY — never starts or stops
@@ -1396,21 +1448,25 @@ const onboarding = createOnboarding({
 
   /* --- data isolation: guide measurements must never eat user data --- */
   getSnapshot: () => ({
-    seriesRows: engine
-      .getState()
-      .series.map(({ n, bpm, deviation }) => ({ n, bpm, deviation })),
+    tapSession: engine.snapshotSession(),
+    lastTapMs,
     autoPoints: [...autoUi.points],
-    metroBpm: metroSettings.bpm,
+    metroBpm: metronome.getBpm(),
+    mode: currentMode,
     pedalBehavior,
   }),
   restoreSnapshot: (snapshot) => {
-    engine.setSeries(snapshot.seriesRows); // pure core restore (tested)
+    engine.restoreSession(snapshot.tapSession);
+    lastTapMs = snapshot.lastTapMs;
     autoUi.points = [...snapshot.autoPoints];
+    autoUi.reading = null;
+    autoUi.confidence = null;
     autoUi.lastPointMs = 0;
-    if (metronome.getBpm() !== snapshot.metroBpm) {
-      applyMetroBpm(snapshot.metroBpm); // persists the original tempo again
-    }
+    metronome.setBpm(snapshot.metroBpm);
+    metroRoll.reset();
+    setMode(snapshot.mode, { navigation: true });
   },
+  keepPractice: () => applyMetroBpm(metronome.getBpm()),
 });
 
 onboarding.initOnboarding();
