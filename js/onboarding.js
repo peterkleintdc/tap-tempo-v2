@@ -396,6 +396,7 @@ export function createOnboarding(controller) {
   const flow = {
     taps: 0,
     seriesAtStart: 0,
+    readings: 0, // auto readings seen this session ("give it a moment" gate)
     userReset: false,
     autoRunning: false,
     metroPlayed: false,
@@ -411,6 +412,7 @@ export function createOnboarding(controller) {
   function resetFlow() {
     flow.taps = 0;
     flow.seriesAtStart = controller.getEngineState().series.length;
+    flow.readings = 0;
     flow.userReset = false;
     flow.autoRunning = controller.getAutoSnapshot().running;
     flow.metroPlayed = false;
@@ -419,11 +421,13 @@ export function createOnboarding(controller) {
   }
 
   /* ---------- the interactive-step gate table ---------- */
-  // `on` names the notify() event that can complete a step (never a bare
-  // timer); `when` re-checks LIVE app state so a stale event can never
-  // complete a step. Every gate is ALSO evaluated when its step becomes
-  // active, so tasks already satisfied by live state (the user reached
-  // the metronome early, two series already exist…) show done at once.
+  // `on` names the notify() event that can complete a step; `when` is a
+  // LIVE-STATE predicate re-checked on every event AND on step entry —
+  // so a task already satisfied by the current state (the user is
+  // already in the metronome view, two series already exist, a series
+  // locked while they were reading an earlier step…) shows done at
+  // once, and a stale event can never complete a step. Completion is
+  // IN PLACE: a green ✓ under the task, then the user presses Next.
 
   const gates = {
     tap4: {
@@ -432,7 +436,8 @@ export function createOnboarding(controller) {
     },
     locked1: {
       on: 'series-locked',
-      when: () => true,
+      // A NEW series locked this session (never the pre-tour ones).
+      when: () => controller.getEngineState().series.length > flow.seriesAtStart,
     },
     series2: {
       on: 'series-locked',
@@ -441,7 +446,9 @@ export function createOnboarding(controller) {
     },
     triedReset: {
       on: 'reset',
-      when: () => true,
+      // flow.userReset survives reset notifications across steps (§11
+      // robustness: a reset BEFORE reaching this step still counts).
+      when: () => flow.userReset,
     },
     autoOn: {
       on: 'auto',
@@ -449,7 +456,7 @@ export function createOnboarding(controller) {
     },
     autoReading: {
       on: 'auto-reading',
-      when: () => true,
+      when: () => flow.readings > 0,
     },
     steerTap: {
       on: 'tap',
@@ -662,6 +669,9 @@ export function createOnboarding(controller) {
       case 'metro-start':
         flow.metroPlayed = true;
         break;
+      case 'auto-reading':
+        flow.readings += 1;
+        break;
       case 'mode':
         // The view change may hide the highlighted element (the other
         // mode's DOM vanishes) — make driver re-verify and re-position.
@@ -675,7 +685,6 @@ export function createOnboarding(controller) {
       case 'auto-error':
       case 'series-locked':
       case 'metro-stop':
-      case 'auto-reading':
       case 'pedal':
         /* no flow bookkeeping needed; the gates read live state */
         break;
@@ -694,9 +703,19 @@ export function createOnboarding(controller) {
       handler blurs its button right away — a focused button would make
       isFormTarget() in main.js swallow the pedal arrows.
       Driver re-renders the popover for EVERY step, so this is also where
-      a previously completed task shows its ✓ again (Back). */
+      a previously completed task shows its ✓ again (Back).
+
+      CRITICAL (navigation bug): in driver.js 1.14.0 `footerButtons` IS
+      the `.driver-popover-navigation-btns` container — it HOLDS the
+      built-in Back and Next buttons themselves (its render does
+      `nav.append(prev, next)`). Wiping its children removed the whole
+      navigation and left only Skip chapter + the counter. Our custom
+      buttons must therefore be APPENDED and deduplicated by tag — never
+      replaceChildren(). */
   function decoratePopover(step, popover, index) {
-    popover.footerButtons.replaceChildren();
+    for (const existing of [...popover.footerButtons.children]) {
+      if (existing.dataset?.ttCustom) existing.remove();
+    }
     taskRefs = { taskEl: null, statusEl: null, index: -1 };
 
     // --- task line + completion status (interactive steps only) ---
@@ -722,11 +741,12 @@ export function createOnboarding(controller) {
       if (flow.completed.has(index)) applyDoneDisplay(index);
     }
 
-    // --- custom popover buttons ---
+    // --- custom popover buttons (appended AFTER the built-in Back/Next) ---
     if (step.customButton?.id === 'keep-pedal') {
       const keep = document.createElement('button');
       keep.className = 'tt-tour-btn tt-tour-btn-primary';
       keep.type = 'button';
+      keep.dataset.ttCustom = 'true';
       keep.textContent = step.customButton.label;
       keep.addEventListener('click', () => {
         keep.blur();
@@ -740,6 +760,7 @@ export function createOnboarding(controller) {
       const again = document.createElement('button');
       again.className = 'tt-tour-btn';
       again.type = 'button';
+      again.dataset.ttCustom = 'true';
       again.textContent = 'Show the introduction again';
       again.addEventListener('click', () => {
         again.blur();
@@ -748,6 +769,7 @@ export function createOnboarding(controller) {
       const done = document.createElement('button');
       done.className = 'tt-tour-btn tt-tour-btn-primary';
       done.type = 'button';
+      done.dataset.ttCustom = 'true';
       done.textContent = 'Start using TapTempo';
       done.addEventListener('click', () => {
         done.blur();
@@ -759,13 +781,18 @@ export function createOnboarding(controller) {
 
   /** Attach the discreet "Skip chapter" text link (progress side of the
       footer). Sits OUTSIDE the primary navigation: Next stays the one
-      obvious way forward. */
+      obvious way forward. Tagged + deduplicated like the custom buttons
+      above (driver may render the popover more than once per step). */
   function attachSkipLink(popover, index) {
     const nextChapter = chapterStartAfter(tourSteps[index]?.chapter);
+    for (const existing of [...popover.footer.children]) {
+      if (existing.dataset?.ttCustom === 'skip') existing.remove();
+    }
     if (nextChapter == null || index >= tourSteps.length - 1) return;
     const skip = document.createElement('button');
     skip.className = 'tt-tour-link';
     skip.type = 'button';
+    skip.dataset.ttCustom = 'skip';
     skip.textContent = 'Skip chapter';
     skip.setAttribute('aria-label', `Skip to the next chapter (step ${nextChapter + 1})`);
     skip.addEventListener('click', () => {

@@ -55,6 +55,21 @@ intentionally never persisted; only Settings are.
   test seam. Also fixed: the harness now never lets a test rejection
   escape past its bookkeeping (it used to crash the whole Node run).
 
+### Fixed
+
+- **The tour's Next/Back buttons vanished on every step** (Android
+  report: only "Skip chapter" + the counter remained). In driver.js
+  1.14.0 the popover's `footerButtons` IS the navigation container — it
+  holds the built-in Back/Next buttons — and the custom-popover
+  decorator wiped its children on every render. Custom buttons are now
+  appended and deduplicated by a tag instead of ever touching the
+  built-ins. The headless shim models the real ownership (built-in
+  buttons inside the container, click → advance) and a full 19-step
+  click-walk regression test now pins the contract: Next/Back rendered
+  and functional on every step, Next works before and after a task
+  completes, the ✓ survives walking away and back, the nav container
+  wraps on 320 px phones. (+3 tests, 115 total.)
+
 ### Changed
 
 - `tests/harness.js`: `test()` accepts async bodies (ordered, awaited by

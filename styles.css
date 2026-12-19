@@ -1065,10 +1065,16 @@ html:root {
 
 /* Driver's built-in footer buttons: Next is THE obvious way forward
    (solid green, biggest), Back stays quiet, the progress text is always
-   visible. The footer wraps on 320 px phones instead of clipping. */
+   visible. Both the footer AND the navigation container wrap on 320 px
+   phones instead of clipping (custom buttons share the nav container). */
 .driver-popover.tt-popover .driver-popover-footer {
   flex-wrap: wrap;
   gap: 4px 8px;
+}
+
+.driver-popover.tt-popover .driver-popover-navigation-btns {
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 
 .driver-popover.tt-popover .driver-popover-footer-btn {

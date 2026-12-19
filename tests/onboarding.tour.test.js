@@ -174,14 +174,17 @@ writeFileSync(
     'const popovers = [];',
     'function fakeElement(tag = "div") {',
     '  const el = { tag, className: "", children: [],',
-    '    listeners: {}, dataset: {},',
+    '    listeners: {}, dataset: {}, type: "",',
     '    classList: {',
     '      add(...cls) { for (const c of cls) el._classes.add(c); },',
     '      remove(...cls) { for (const c of cls) el._classes.delete(c); },',
     '      contains(c) { return el._classes.has(c); },',
     '    },',
     '    _classes: new Set(),',
-    '    addEventListener() {}, removeEventListener() {}, blur() {},',
+    '    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },',
+    '    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter((f) => f !== fn); },',
+    '    blur() {},',
+    '    remove() { this.removed = true; this.parentElement?.children?.splice?.(this.parentElement.children.indexOf(this), 1); },',
     '    dispatch(type, event) { for (const fn of this.listeners[type] ?? []) fn(event); },',
     '    replaceChildren() { this.children.length = 0; },',
     '    appendChild(c) { this.children.push(c); c.parentElement = this; return c; },',
@@ -217,14 +220,29 @@ writeFileSync(
     '        this.config.onHighlightStarted(undefined, step, { index: i });',
     '      }',
     '      if (step && this.config.onPopoverRender) {',
-    '        // Same shape as the real driver 1.14 popover:',
-    '        // wrapper > [title, description, footer > [progress, nav]]',
+    '        // Same shape AND same ownership as the real driver 1.14:',
+    '        // wrapper > [title, description, footer > [progress, nav]],',
+    '        // and the nav container (footerButtons) HOLDS the built-in',
+    '        // Back/Next buttons — the container our custom buttons join.',
     '        const wrapper = fakeElement("popover");',
     '        const title = fakeElement("title");',
     '        const description = fakeElement("description");',
     '        const footer = fakeElement("footer");',
     '        const progress = fakeElement("progress");',
     '        const nav = fakeElement("nav");',
+    '        const shown = new Set(step.popover?.showButtons ?? ["next", "previous", "close"]);',
+    '        if (shown.has("previous")) {',
+    '          const prev = fakeElement("button");',
+    '          prev.className = "driver-popover-prev-btn driver-popover-footer-btn";',
+    '          prev.addEventListener("click", () => inst.movePrevious());',
+    '          nav.appendChild(prev);',
+    '        }',
+    '        if (shown.has("next")) {',
+    '          const next = fakeElement("button");',
+    '          next.className = "driver-popover-next-btn driver-popover-footer-btn";',
+    '          next.addEventListener("click", () => inst.moveNext());',
+    '          nav.appendChild(next);',
+    '        }',
     '        footer.appendChild(progress);',
     '        footer.appendChild(nav);',
     '        wrapper.appendChild(title);',
@@ -370,6 +388,13 @@ const taskEls = () => {
 const skipLink = () => {
   const popover = lastPopover();
   return popover?.footer?.children.find((el) => el.className === 'tt-tour-link') ?? null;
+};
+/** The built-in Back/Next buttons inside the REAL driver's nav container
+    (footerButtons HOLDS them — the ownership that caused the wipe bug). */
+const navBtn = (kind) => {
+  const cls = kind === 'next' ? 'driver-popover-next-btn' : 'driver-popover-prev-btn';
+  const popover = lastPopover();
+  return popover?.footerButtons?.children.find((b) => b.className.includes(cls)) ?? null;
 };
 
 const CTRL = makeController();
@@ -709,6 +734,103 @@ await test('(tour) no stray events ever move the tour; quit stays clean', async 
   assert(globalThis.__fakeDriver.index === indexAfter,
     'notify after quit is a no-op');
   CTRL.state.autoRunning = false;
+});
+
+await test('(tour) REGRESSION: Back/Next render on every step and Next clicks advance', async () => {
+  // WALK the whole tour with the driver's OWN buttons: the 1.14 nav
+  // container (footerButtons) holds the built-in Back/Next, so replacing
+  // its children once wiped the whole navigation (Android bug: only Skip
+  // chapter + counter remained). The buttons must exist for all 19
+  // steps AND clicking Next must actually move forward.
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 0 });
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 0 && driver.isActive(), 4000));
+
+  for (let i = 0; i < 18; i++) {
+    const next = navBtn('next');
+    assert(next !== null, `step ${i}: Next button is rendered`);
+    const prev = navBtn('prev');
+    if (i > 0) assert(prev !== null, `step ${i}: Back button is rendered`);
+    next.dispatch('click', {});
+    assert(await until(() => driver.index === i + 1, 500),
+      `clicking Next advanced ${i} → ${i + 1}`);
+  }
+  // The final bubble: Back stays, no Next (custom buttons are forward).
+  assert(navBtn('next') === null, 'final step: no Next');
+  assert(navBtn('prev') !== null, 'final step: Back exists');
+  driver.destroy();
+  await until(() => !driver.isActive(), 1000);
+});
+
+await test('(tour) Next works with the task UNFINISHED and the ✓ survives walking', async () => {
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 0 });
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 0 && driver.isActive(), 4000));
+
+  // Leave step 0 WITHOUT completing anything — Next must still work:
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 1, 500), 'Next advanced uncompleted');
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 2, 500), 'still advancing (task-free step');
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 3, 500), 'reached the End-a-series step');
+  // Its task is NOT done (no series locked this session):
+  assert(taskEls().status.classList.contains('tt-done') === false,
+    'no ✓ before the user waits out the series');
+  // NOW the user completes it by actually locking a series:
+  freshCtrl.state.series = [{ n: 1, bpm: 122, deviation: null }];
+  freshOnboarding.notify({ type: 'series-locked' });
+  assert(driver.index === 3, 'completion does not advance');
+  assert(taskEls().status.classList.contains('tt-done'), 'green ✓ appears');
+  // Walk away and Back — the ✓ must survive the re-render:
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 4, 500));
+  navBtn('prev').dispatch('click', {});
+  assert(await until(() => driver.index === 3, 500), 'Back works');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ still visible on re-entry');
+  driver.destroy();
+  await until(() => !driver.isActive(), 1000);
+});
+
+await test('(tour) custom buttons and skip link survive popover re-renders (dedup)', async () => {
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 0 });
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 0 && driver.isActive(), 4000));
+
+  // Re-render cycles like Back/forward navigation produce:
+  const reenter = async (i) => {
+    driver.moveTo((i + 1) % 19);
+    await until(() => driver.index === (i + 1) % 19, 500);
+    driver.moveTo(i);
+    await until(() => driver.index === i, 500);
+  };
+  await reenter(0);
+  let skips = lastPopover().footer.children.filter((c) => c.dataset?.ttCustom === 'skip');
+  assert(skips.length === 1, `exactly one skip link (got ${skips.length})`);
+  assert(navBtn('next') !== null && navBtn('prev') !== null,
+    'built-ins still in place after custom-button renders');
+
+  // A step with its own custom button: repeated renders never duplicate.
+  driver.moveTo(11);
+  await until(() => driver.index === 11, 500);
+  driver.moveTo(12);
+  await until(() => driver.index === 12, 500);
+  driver.moveTo(11);
+  await until(() => driver.index === 11, 500);
+  const keeps = lastPopover().footerButtons.children.filter(
+    (b) => b.textContent === 'Keep this change',
+  );
+  assert(keeps.length === 1, `exactly one Keep this change (got ${keeps.length})`);
+  assert(navBtn('next') !== null && navBtn('prev') !== null,
+    'Back/Next coexist with the custom button');
+  driver.destroy();
+  await until(() => !driver.isActive(), 1000);
 });
 
 report('onboarding tour');
