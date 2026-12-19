@@ -23,12 +23,15 @@
  * All bindable actions, in Settings display order. `optional` marks the
  * extras that ship UNBOUND by default (the primary four cover the two-pedal
  * use case: right pedal = tap/stop, left pedal = context action).
+ * DEFAULT_KEYS pairs the arrows with the letter row R/A/F/G; everything is
+ * rebindable in Settings, and no binding may silently shadow another.
  */
 export const KEY_FUNCTIONS = [
   { id: 'tapStop', label: 'Tap / Stop' },
   { id: 'contextAction', label: 'Context action' },
   { id: 'prevView', label: 'Previous view' },
   { id: 'nextView', label: 'Next view' },
+  { id: 'toggleAuto', label: 'Toggle Auto' },
   { id: 'resetAll', label: 'Reset all', optional: true },
   { id: 'fullscreen', label: 'Full screen', optional: true },
   { id: 'graphToggle', label: 'Show / hide graph', optional: true },
@@ -40,17 +43,46 @@ export const KEY_VIEWS = ['tap', 'metronome'];
 /**
  * Standard mapping (the spec's default table):
  * ↓ = right pedal (tap / stop), ↑ = left pedal (context action),
- * ← = previous view, → = next view.
+ * ← = previous view, → = next view, and the letter row:
+ * A = toggle Auto, R = Reset all, F = full screen, G = show/hide graph.
  */
 export const DEFAULT_KEYS = {
   tapStop: 'ArrowDown',
   contextAction: 'ArrowUp',
   prevView: 'ArrowLeft',
   nextView: 'ArrowRight',
+  toggleAuto: 'KeyA',
+  resetAll: 'KeyR',
+  fullscreen: 'KeyF',
+  graphToggle: 'KeyG',
+};
+
+/**
+ * v1-era defaults, BEFORE toggleAuto and the letter-row defaults arrived
+ * (0.5.0). The stored keys:v1 migration needs them to tell "never chosen"
+ * (optional action still null → may receive its new default) from
+ * "explicitly unbound" (a non-null-default action set to null → stays
+ * null, a deliberate removal), per the migration spec.
+ */
+export const V1_DEFAULT_KEYS = {
+  tapStop: 'ArrowDown',
+  contextAction: 'ArrowUp',
+  prevView: 'ArrowLeft',
+  nextView: 'ArrowRight',
+  toggleAuto: undefined, // did not exist in v1
   resetAll: null,
   fullscreen: null,
   graphToggle: null,
 };
+
+/** Monochrome glyph for the arrows, else the Settings name (display). */
+export function shortKeyLabel(code) {
+  if (code === 'ArrowDown') return '↓';
+  if (code === 'ArrowUp') return '↑';
+  if (code === 'ArrowLeft') return '←';
+  if (code === 'ArrowRight') return '→';
+  return formatCode(code);
+}
 
 /** Event.code charset: letters, digits, underscores. Anything else is junk. */
 const CODE_PATTERN = /^[A-Za-z0-9_]{1,32}$/;

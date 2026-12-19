@@ -16,8 +16,14 @@ import { test, assert, assertClose, report } from './harness.js';
 import { clampBpm, metronomeBpmOnSwitch, createTempoTapRoll, pickAutoBpm, freshTapBpm } from '../js/mode.js';
 import { secondsPerBeat, createBeatClock } from '../js/beat-clock.js';
 import { createTempoEngine } from '../js/tempo.js';
-import { parseMetronomeSettings, DEFAULT_METRONOME_SETTINGS, parseKeysSettings } from '../js/settings.js';
-import { DEFAULT_KEYS, createKeyRouter, formatCode, functionBoundTo } from '../js/keys.js';
+import {
+  parseMetronomeSettings,
+  DEFAULT_METRONOME_SETTINGS,
+  parseKeysSettings,
+  migrateKeysV1ToV2,
+  parsePedalBehavior,
+} from '../js/settings.js';
+import { DEFAULT_KEYS, createKeyRouter, formatCode, shortKeyLabel, functionBoundTo } from '../js/keys.js';
 
 /* ---------------- clampBpm ---------------- */
 
@@ -322,9 +328,63 @@ test('parseKeysSettings: garbage falls back to the default table', () => {
     assert(s.contextAction === 'ArrowUp');
     assert(s.prevView === 'ArrowLeft');
     assert(s.nextView === 'ArrowRight');
-    assert(s.resetAll === null && s.fullscreen === null && s.graphToggle === null,
-      'the optional actions ship unbound');
+    assert(s.toggleAuto === 'KeyA', 'Toggle Auto defaults to A');
+    assert(s.resetAll === 'KeyR' && s.fullscreen === 'KeyF' && s.graphToggle === 'KeyG',
+      'the letter row R/A/F/G is bound by default');
   }
+});
+
+test('migrateKeysV1ToV2: untouched v1 record receives the new letter row', () => {
+  const v1 = parseKeysSettings({ tapStop: 'ArrowDown', contextAction: 'ArrowUp' });
+  const m = migrateKeysV1ToV2(v1);
+  assert(m.tapStop === 'ArrowDown' && m.contextAction === 'ArrowUp');
+  assert(m.toggleAuto === 'KeyA' && m.resetAll === 'KeyR');
+  assert(m.fullscreen === 'KeyF' && m.graphToggle === 'KeyG');
+});
+
+test('migrateKeysV1ToV2: custom bindings are kept and claim their keys', () => {
+  const m = migrateKeysV1ToV2({ tapStop: 'KeyJ', prevView: 'BracketLeft', graphToggle: 'KeyP' });
+  assert(m.tapStop === 'KeyJ' && m.prevView === 'BracketLeft' && m.graphToggle === 'KeyP');
+  assert(m.contextAction === 'ArrowUp', 'untouched default survives');
+  assert(m.fullscreen === 'KeyF' && m.resetAll === 'KeyR' && m.toggleAuto === 'KeyA');
+});
+
+test('migrateKeysV1ToV2: explicit unbinding of a primary action stays unbound', () => {
+  const m = migrateKeysV1ToV2({ tapStop: null, contextAction: 'ArrowUp' });
+  assert(m.tapStop === null, 'Clear pressed in v1 → still unbound');
+  assert(m.contextAction === 'ArrowUp');
+});
+
+test('migrateKeysV1ToV2: never shadows a kept binding with a new default', () => {
+  // v1 user rebound graphToggle to KeyA and fullscreen to KeyR — the new
+  // toggleAuto/resetAll defaults must not take those keys away from them.
+  const m = migrateKeysV1ToV2({ graphToggle: 'KeyA', fullscreen: 'KeyR' });
+  assert(m.graphToggle === 'KeyA' && m.fullscreen === 'KeyR');
+  assert(m.toggleAuto === null, 'toggleAuto gives way, no silent shadowing');
+  assert(m.resetAll === null, 'its default key is likewise occupied → unbound');
+});
+
+test('migrateKeysV1ToV2: junk-in but untouched → pure defaults', () => {
+  const m = migrateKeysV1ToV2({});
+  assert(m.tapStop === 'ArrowDown' && m.toggleAuto === 'KeyA' && m.resetAll === 'KeyR');
+});
+
+test('parsePedalBehavior: only auto deviates; everything else is tap', () => {
+  assert(parsePedalBehavior('tap') === 'tap');
+  assert(parsePedalBehavior('auto') === 'auto');
+  for (const junk of [null, undefined, 'Auto', 1, {}, 'togglr']) {
+    assert(parsePedalBehavior(junk) === 'tap');
+  }
+});
+
+test('shortKeyLabel: arrows become glyphs, letters stay names, null is dash', () => {
+  assert(shortKeyLabel('ArrowDown') === '↓');
+  assert(shortKeyLabel('ArrowUp') === '↑');
+  assert(shortKeyLabel('ArrowLeft') === '←');
+  assert(shortKeyLabel('ArrowRight') === '→');
+  assert(shortKeyLabel('KeyA') === 'A');
+  assert(shortKeyLabel('Space') === 'Space');
+  assert(shortKeyLabel(null) === '—');
 });
 
 test('parseKeysSettings: junk codes become null, unknown ids are dropped', () => {

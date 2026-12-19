@@ -1,6 +1,6 @@
 {
   "name": "tap-tempo-v2",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Tap Tempo v2 — measure tempo by tapping and track drift against a reference, plus a metronome mode, automatic microphone tempo detection and remappable keyboard/pedal control. Static web app, zero build dependencies.",
   "type": "module",

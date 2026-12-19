@@ -29,6 +29,8 @@ import {
   loadKeysSettings,
   saveKeysSettings,
   keyActionOrder,
+  loadPedalBehavior,
+  savePedalBehavior,
 } from './settings.js';
 import { initUi } from './ui.js';
 import { createWakeLock } from './wakelock.js';
@@ -47,6 +49,7 @@ import {
   KEY_VIEWS,
   createKeyRouter,
   formatCode,
+  shortKeyLabel,
   functionBoundTo,
 } from './keys.js';
 
@@ -175,6 +178,7 @@ const els = {
   keysConflictReplace: document.getElementById('keys-conflict-replace'),
   keysConflictCancel: document.getElementById('keys-conflict-cancel'),
   keysDefaults: document.getElementById('keys-defaults'),
+  pedalIndicator: document.getElementById('pedal-indicator'),
 };
 
 // Latest engine snapshot, kept for redraws that happen without a
@@ -691,22 +695,26 @@ els.modeTabMetronome.addEventListener('click', () => {
    two views. Navigation deliberately never starts or stops the metronome
    (spec) — setMode(..., { navigation: true }) flips the view only. */
 
-/** Reset all (UI button / resetAll binding). Mic is untouched here. */
-function keyResetAll() {
-  handleReset();
-}
-
-/**
- * The Tap/Auto "context action": fold everything back to the app's
- * original state — Reset all (series, history, auto graph points), stop
- * auto and RELEASE the mic, and stop a metronome that key-navigation
- * may have left playing in the background. Metronome BPM persists, as
- * always.
- */
-function tapViewContextAction() {
+/** Reset all (UI button / resetAll binding) — the FULL reset: stops auto
+    and releases the mic, stops a playing metronome, wipes series, history
+    and the auto graph points, and resets the reference. Key/pedal
+    settings are untouched (they are settings, not state). */
+function resetAllAction() {
   stopAutoEngine();
   if (metronome.isPlaying()) stopMetronome();
   handleReset(); // renders everything (series, list, graphs, auto bar)
+}
+
+/**
+ * Toggle Auto via key A or the right pedal in slang-auto mode: one shared
+ * gate so BOTH non-button paths behave identically — no START while the
+ * metronome is clicking (the mic would hear our own beat), while an
+ * already-running auto still stops. The 🎤 Auto BUTTON itself stays
+ * direct (the user is looking at it when they press it).
+ */
+function toggleAutoAction() {
+  if (metronome.isPlaying() && !autoEngine.isRunning()) return;
+  toggleAuto();
 }
 
 /** Tap / Stop (↓): the context-aware right-pedal action. */
@@ -725,7 +733,12 @@ function keyTapStop(event) {
     registerMetroTap(now); // stopped: tap-to-set, from the 3rd tap
     return;
   }
-  handleTap(now); // Tap/Auto view: plain tap, existing series logic
+  // Tap/Auto view: the right pedal's configured role, never both.
+  if (pedalBehavior === 'auto') {
+    toggleAutoAction();
+    return;
+  }
+  handleTap(now); // plain tap — existing series logic; taps steer the auto display
 }
 
 /** Context action (↑): reset | start | stop-and-return, per view/state. */
@@ -736,7 +749,7 @@ function keyContextAction() {
     metroLeftAction();
     return;
   }
-  tapViewContextAction();
+  resetAllAction(); // full reset: auto off + mic released + metro stopped
 }
 
 /** Two-view pager, wrapping — prev/next mirror the swipe navigation. */
@@ -758,10 +771,64 @@ keyRouter.on('tapStop', (event) => keyTapStop(event));
 keyRouter.on('contextAction', () => keyContextAction());
 keyRouter.on('prevView', () => navigate(-1));
 keyRouter.on('nextView', () => navigate(1));
-keyRouter.on('resetAll', keyResetAll);
+keyRouter.on('toggleAuto', () => toggleAutoAction());
+keyRouter.on('resetAll', resetAllAction);
 keyRouter.on('fullscreen', () => toggleImmersive());
 keyRouter.on('graphToggle', keyGraphToggle);
 keyRouter.setMapping(loadKeysSettings());
+
+/* ---------- Right-pedal behavior + the on-stage indicator ----------
+   The right pedal has two possible roles in the Tap/Auto view — tap
+   tempo (default) or toggle Auto-BPM ("Right pedal behavior in
+   Tap/Auto"). The indicator in the auto bar shows the CONFIGURED role
+   (not whether the mic happens to be on), using the pedal's ACTUAL
+   bound key, and is itself a button that flips the role — saved to
+   localStorage immediately, so Settings and the indicator can never
+   drift apart. */
+let pedalBehavior = loadPedalBehavior();
+
+function updatePedalIndicator({ flash = false } = {}) {
+  const el = els.pedalIndicator;
+  if (!el) return;
+  const code = keyRouter.getMapping().tapStop; // the pedal's actual key
+  const auto = pedalBehavior === 'auto';
+  const actionText = auto ? 'AUTO' : 'TAP';
+  const keyText = code ? shortKeyLabel(code) : 'NO KEY ·';
+  el.textContent = `${keyText} ${actionText}`;
+  el.classList.remove('pedal-tap', 'pedal-auto');
+  el.classList.add(auto ? 'pedal-auto' : 'pedal-tap');
+  // The indicator describes the configured role, so the aria label
+  // spells out what a press does RIGHT NOW and what switching means.
+  el.setAttribute(
+    'aria-label',
+    auto
+      ? 'Right pedal toggles Auto-BPM — press to switch to Tap tempo'
+      : 'Right pedal registers a tap — press to switch to Toggle Auto-BPM',
+  );
+  if (flash) {
+    el.classList.remove('pedal-flash');
+    void el.offsetWidth; // restart the one-shot animation (as in visuals.js)
+    el.classList.add('pedal-flash');
+  }
+}
+
+/** Immediate, synchronous switch of the pedal role (indicator + Settings
+    row both funnel here, so the two can never show different modes). */
+function setPedalBehavior(next) {
+  const behavior = next === 'auto' ? 'auto' : 'tap';
+  // auto → tap with a live run: stop it and RELEASE the mic first —
+  // silently, per spec (no confirmation). tap → auto starts nothing.
+  if (behavior === 'tap' && autoEngine.isRunning()) stopAutoEngine();
+  pedalBehavior = behavior;
+  savePedalBehavior(behavior);
+  updatePedalIndicator({ flash: true });
+  renderKeyRows(); // keeps the Settings row in sync (safe when closed)
+}
+
+els.pedalIndicator.addEventListener('click', () => {
+  els.pedalIndicator.blur(); // keys/pedals must never land on a focused button
+  setPedalBehavior(pedalBehavior === 'tap' ? 'auto' : 'tap');
+});
 
 /* ---------- Input: keyboard (incl. Bluetooth pedals) ---------- */
 
@@ -909,7 +976,9 @@ els.graphDialog.addEventListener('click', (event) => {
 /* ---------- Buttons ---------- */
 
 els.resetButton.addEventListener('click', () => {
-  handleReset();
+  // Same FULL reset as the R key / ↑ context action (resetAllAction):
+  // auto + mic + metronome + measurements, one shared path.
+  resetAllAction();
   // Drop focus so pedal arrow keys are never swallowed by isFormTarget().
   els.resetButton.blur();
 });
@@ -946,6 +1015,7 @@ function saveFromInputsAndClose() {
   // Commit the staged key bindings: live router + localStorage together.
   keyRouter.setMapping(stagedKeys);
   saveKeysSettings(stagedKeys);
+  updatePedalIndicator(); // the tapStop key name may have changed
   renderAll();
   els.settingsDialog.close();
 }
@@ -987,6 +1057,37 @@ const KEY_HINT_DEFAULT = '“Change” captures your next keypress (Esc cancels)
 
 function renderKeyRows() {
   els.keyRows.replaceChildren();
+
+  // Right pedal behavior: a MODE, not a binding — changes apply
+  // immediately (like the indicator click), never staged.
+  const behaviorRow = document.createElement('div');
+  behaviorRow.className = 'key-row pedal-behavior-row';
+  const behaviorLabel = document.createElement('span');
+  behaviorLabel.className = 'key-label';
+  behaviorLabel.textContent = 'Right pedal behavior in Tap/Auto';
+  behaviorLabel.id = 'pedal-behavior-label';
+  const behaviorButtons = document.createElement('span');
+  behaviorButtons.className = 'pedal-behavior-buttons';
+  behaviorButtons.setAttribute('role', 'group');
+  behaviorButtons.setAttribute('aria-labelledby', 'pedal-behavior-label');
+  for (const option of [
+    { value: 'tap', label: 'Tap tempo' },
+    { value: 'auto', label: 'Toggle Auto' },
+  ]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-small pedal-behavior-option';
+    button.textContent = option.label;
+    button.setAttribute('aria-pressed', String(pedalBehavior === option.value));
+    button.addEventListener('click', () => {
+      button.blur();
+      setPedalBehavior(option.value); // immediate: indicator + storage + row
+    });
+    behaviorButtons.appendChild(button);
+  }
+  behaviorRow.append(behaviorLabel, behaviorButtons);
+  els.keyRows.appendChild(behaviorRow);
+
   for (const action of keyActionOrder) {
     const row = document.createElement('div');
     row.className = 'key-row';
@@ -1216,3 +1317,4 @@ createWakeLock();
 // metronome stage before the first mode switch.
 renderAll();
 updateMetroBpmDisplay();
+updatePedalIndicator(); // pedal role indicator starts blue "↓ TAP"

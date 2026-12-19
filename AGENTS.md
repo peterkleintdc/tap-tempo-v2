@@ -33,12 +33,19 @@ js/
                       candidates + ×½/×2/×⅔/×1½ when a fresh tap exists)
                       and freshTapBpm (tap freshness = series timeout).
   keys.js             Keyboard & pedal mapping, SEPARATED from the
-                      actions: KEY_FUNCTIONS (7 bindable ids), DEFAULT_KEYS
-                      (↓ tap/stop, ↑ context action, ←/→ views), router
-                      dispatch by KeyboardEvent.code (auto-repeat always
-                      ignored) + dispatch() for native shells. Storage
-                      lives in settings.js (keys:v1); default mapping is
-                      the two-pedal rehearsal scheme.
+                      actions: KEY_FUNCTIONS (8 bindable ids: ↓ tap/stop,
+                      ↑ context action, ←/→ views, A toggle-auto,
+                      R/F/G reset-all/fullscreen/graph), DEFAULT_KEYS,
+                      V1_DEFAULT_KEYS (migration source of truth),
+                      router dispatch by KeyboardEvent.code (auto-repeat
+                      always ignored) + dispatch() for native shells.
+                      Bindings live in settings.js keys:v2 (one-time
+                      migrated from keys:v1, never shadowing user
+                      bindings); the right pedal's Tap/Auto BEHAVIOR
+                      ('tap'|'auto') lives in its own pedalbehavior:v1
+                      key and is ALSO switchable from the in-view
+                      indicator (js/main.js: updatePedalIndicator /
+                      setPedalBehavior).
   autoBpm.js          Auto (mic) engine — the ONLY module that knows the
                       analysis library (realtime-bpm-analyzer, PINNED
                       6.3.1 via jsDelivr CDN; loaded in a user gesture;
@@ -276,13 +283,17 @@ AUTO (MIC) MODE
 - **Pedal mapping**: actions live in main.js (`keyTapStop`,
   `keyContextAction`, `navigate`, …) wired ONCE onto the router from
   js/keys.js — which key runs which action is user data (Settings →
-  Keyboard & Pedals, versioned `keys:v1`). Defaults: ↓ = tap/stop (right
+  Keyboard & Pedals, versioned `keys:v2`). Defaults: ↓ = tap/stop (right
   pedal; while playing it stops AND that press is tap 1 of a new series),
   ↑ = context action (reset+mic release / start / stop-and-return),
   ← / → = view navigation with `setMode(..., { navigation: true })` —
   navigation must NEVER start or stop the metronome. Auto-repeat is
   ignored for EVERY bound action (one press = one action) — keep it that
-  way.
+  way. The right pedal reads its Tap/Auto role from `pedalBehavior`
+  (default 'tap'; 'auto' funnels through the SAME toggleAutoAction as
+  the A key; the 🎤 button stays direct). ONE full-reset function
+  (`resetAllAction`) serves the R key, the header button AND the ↑
+  action in Tap/Auto — do not fork it.
 - **Screen taps dispatch on release, swipe to switch modes**: bindModeSwipe
   (main.js) synthesizes screen taps with their pointerdown timestamp on
   pointerup, and switches modes on ≥48 px horizontal-dominant travel

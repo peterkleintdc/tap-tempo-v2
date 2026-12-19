@@ -49,6 +49,10 @@
        must always be stoppable where the user can see it. -->
   <section id="auto-bar" aria-label="Automatic tempo from the microphone">
     <button id="auto-toggle" class="btn" type="button" aria-pressed="false">🎤 Auto</button>
+    <!-- What the RIGHT PEDAL does in this view: ⬇ TAP (blue) or ⬇ AUTO
+         (green). Clickable = flips the role instantly (saved at once);
+         shows the pedal's actual bound key, never assumes ArrowDown. -->
+    <button id="pedal-indicator" class="pedal-indicator pedal-tap" type="button">↓ TAP</button>
     <span id="auto-chip" class="auto-chip auto-off" aria-live="polite">Auto off</span>
     <span id="auto-via" class="auto-via" hidden></span>
     <!-- Discreet known-issue note, only on iOS/iPadOS while auto runs
@@ -165,8 +169,8 @@
           Tap / Stop taps a tempo — or stops a playing metronome and starts a new
           tap series. Context action resets &amp; releases the mic in Tap/Auto,
           starts the metronome when stopped, or stops it and returns to Tap/Auto
-          while playing. The last three actions ship unbound — press Change to
-          give them a key.</p>
+          while playing. The Right pedal behavior applies in Tap/Auto only and
+          saves immediately.</p>
         <div id="key-rows"></div>
         <div class="keys-conflict" id="keys-conflict" role="alert" hidden>
           <p id="keys-conflict-text"></p>

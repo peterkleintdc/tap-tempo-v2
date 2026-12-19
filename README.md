@@ -56,6 +56,10 @@ themselves. **↓ is the right pedal, ↑ is the left pedal:**
 | **↑ (up)** *left pedal* | **Context action** | **Reset all + releases the mic** (auto stopped, tap series/history/graph cleared — the app's original state) | **starts the metronome** on the current BPM (view unchanged) | **stops the metronome and returns to Tap/Auto**, with the metronome's last BPM as the **reference** for the next measurement |
 | **← (left)** | **Previous view** | switches to Metronome (metronome keeps playing, series untouched) | switches to Tap/Auto | switches to Tap/Auto — **metronome keeps playing** |
 | **→ (right)** | **Next view** | switches to Metronome | switches to Metronome | switches to Metronome |
+| **A** | **Toggle Auto** | starts / stops Auto — same start/stop logic as the 🎤 Auto button, never switches the view | same | starting is **blocked while the metronome clicks** (mic would hear the click); stopping still works |
+| **R** | **Reset all** | the **full reset from BOTH views**: stops auto + releases the mic, stops a playing metronome, wipes series/history/graph | same | same |
+| **F** | **Full screen** | toggles the immersive/full-screen mode (gracefully absent where the platform refuses) | same | same |
+| **G** | **Show / hide graph** | opens / closes the enlarged graph (data preserved) | same | same |
 
 Navigation wraps (two views: ←/→ both land on the other one, like the
 swipe edges). The classic **auto → metronome handoff is untouched**:
@@ -73,16 +77,42 @@ and rebind everything (including giving ±-style keys a new life) in
 
 - **Tap / Stop** and **Context action** — the two pedal actions above
   (defaults: ↓ and ↑).
-- **Previous view** / **Next view** — ↑-style navigation (defaults: ← / →).
-- **Reset all**, **Full screen**, **Show / hide graph** — ship **unbound**
-  (voluntary extras; bind them when wanted: a third pedal, "K" for reset…).
+- **Toggle Auto** (default **A**) — the mic toggle as a key.
+- **Previous view** / **Next view** (defaults: ← / →).
+- **Reset all**, **Full screen**, **Show / hide graph** (defaults:
+  **R / F / G**) — rebind anywhere you like.
+
+Plus the one pedal **mode**:
+
+- **Right pedal behavior in Tap/Auto** — *Tap tempo* (default) or
+  *Toggle Auto-BPM*. Changes apply immediately (from Settings or from the
+  indicator in the main view) and persist on their own. The metronome
+  view is unaffected: the right pedal always taps/stops there.
 
 For each action: the **current key** is displayed; **Change** captures the
 next keypress (any key, **Esc cancels**); **Clear** removes the binding;
-**Reset keys** restores the default table. Everything applies on **Save**
-(Cancel drops staged edits) and persists in `localStorage`, survives
-reloads. Binding a key that another action already uses shows a clear
+**Reset keys** restores the default table **including A/R/F/G**.
+Bindings apply on **Save** (Cancel drops staged edits) and persist in
+`localStorage`; old bindings from the previous release migrate over —
+custom keys are kept, and a new default never shadows an existing one.
+Binding a key that another action already uses shows a clear
 **Replace?** warning first — one key never drives two actions.
+
+### The pedal indicator (main view)
+
+The small chip next to the 🎤 Auto button shows what the right pedal does
+**in this view**: **↓ TAP** in blue (registers taps) or **↓ AUTO** in
+green (toggles Auto-BPM). Three honest readings:
+
+- It shows the pedal's **actual** bound key — rebind ↓ to Space and it
+  reads **SPACE TAP**; with no binding it reads **NO KEY · TAP**.
+- It shows the **configured** role, not the mic state — AUTO stays
+  written even while auto is off.
+- **Tapping the chip flips the role** (saved instantly): switching to
+  Tap stops a running auto and releases the mic without further
+  prompts; switching to Auto does **not** start anything — the next
+  pedal press does. In Metronome view the chip is hidden (the right
+  pedal always taps/stops there).
 
 Keys are matched by **`KeyboardEvent.code`** (physical key), so pedal
 position and platform layout agree everywhere, and the state machine is
@@ -94,7 +124,7 @@ non-keyboard controllers.
 | Action | Touch / mouse | Keyboard / pedal (default) |
 | --- | --- | --- |
 | Tap (register a beat) | Click/touch **anywhere in the big tap area** | **↓ ArrowDown** (right pedal) |
-| Reset everything (drops all series incl. the reference, plus auto graph points) | **Reset all** button (top left) | **↑ ArrowUp** (left pedal) — *also releases the mic*; bind the plain "Reset all" action for a reset that keeps auto running |
+| Reset everything (drops all series incl. the reference, plus auto graph points, stops auto + mic, stops the metronome) | **Reset all** button (top left) | **R**, or **↑ ArrowUp** (context action) — same full reset |
 
 There is intentionally **no confirmation** on reset — on stage, speed beats
 safety. Everything except Settings is transient anyway.
@@ -227,10 +257,9 @@ can see it.
   value the old behavior applies unchanged (tap reference / last saved /
   120). If the metronome is already playing, the context action behaves
   exactly as before (stop → back to Tap mode).
-- **Reset also releases the mic**: the Tap/Auto context action (↑ by
-  default) is a full reset — it stops auto **and** releases the
-  microphone. The plain "Reset all" action (unbound by default) resets
-  tapping without touching the mic.
+- **Reset also releases the mic**: the full reset (Tap/Auto context
+  action ↑, the **R** key, or the Reset all button) stops auto **and**
+  releases the microphone wherever it lives.
 - **The metronome pauses auto**: any metronome start stops auto and
   drops the mic. Stopping the metronome does **not** restart auto —
   press Auto again yourself.

@@ -210,6 +210,68 @@ body {
   font-size: clamp(11px, 1.8vmin, 13px);
 }
 
+/* ---------- Right-pedal indicator ----------
+   The small chip next to the Auto button: what the right pedal does in
+   THIS view. Blue = tap, green = toggle Auto — the app's own palette,
+   tab-numeral spacing so "⬇ TAP" never reflows. Clickable (a real
+   button): one press flips the role. Hidden in Metronome view, where
+   the right pedal always taps/stops regardless of this setting. */
+
+.pedal-indicator {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  font-size: clamp(12px, 2vmin, 15px);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pedal-indicator.pedal-tap {
+  color: var(--blue);
+  border-color: rgba(88, 166, 255, 0.45);
+}
+
+.pedal-indicator.pedal-auto {
+  color: var(--green);
+  border-color: rgba(46, 160, 67, 0.55);
+}
+
+/* One-shot feedback when the role flips: a brief scale pop. */
+.pedal-indicator.pedal-flash {
+  animation: pedal-pop 0.35s ease;
+}
+
+@keyframes pedal-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pedal-indicator.pedal-flash {
+    animation: none;
+  }
+}
+
+body.mode-metronome .pedal-indicator {
+  display: none;
+}
+
+.pedal-behavior-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.pedal-behavior-option[aria-pressed="true"] {
+  background: var(--green-bg);
+  border-color: transparent;
+  color: #fff;
+}
+
 /* ---------- Tap zone ---------- */
 
 #tap-zone {

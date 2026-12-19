@@ -10,7 +10,7 @@
  * so old (incompatible) stored data is ignored instead of half-parsed.
  */
 
-import { DEFAULT_KEYS, KEY_FUNCTIONS, normalizeKeys } from './keys.js';
+import { DEFAULT_KEYS, KEY_FUNCTIONS, normalizeKeys, sanitizeCode, V1_DEFAULT_KEYS } from './keys.js';
 
 const STORAGE_KEY = 'tap-tempo-v2:settings:v1';
 
@@ -139,14 +139,24 @@ export function saveMetronomeSettings(settings) {
 }
 
 /* ------------------------------------------------------------------ *
- * Keyboard & pedal bindings — deliberately a THIRD versioned key, per
- * the same conventions as the other settings groups: untrusted input,
- * strict sanitizing, silent failures on blocked storage. The mapping
- * data itself (action ids, codes, defaults) lives in js/keys.js so a
- * native app shell can reuse it; only THIS module touches storage.
+ * Keyboard & pedal bindings — a versioned key (v2), per the same
+ * conventions as the other settings groups: untrusted input, strict
+ * sanitizing, silent failures on blocked storage. The mapping data
+ * itself (action ids, codes, defaults) lives in js/keys.js so a native
+ * app shell can reuse it; only THIS module touches storage.
+ *
+ * WHY v2: 0.5.0 stored keys:v1 with SEVEN actions where Reset all /
+ * Full screen / Show-hide graph were null by default. v2 adds Toggle
+ * Auto and the letter-row defaults (R/A/F/G). The one-time v1→v2
+ * migration keeps every non-null user binding verbatim, keeps explicit
+ * unbindings of the four primary actions, and fills the new defaults
+ * ONLY where the user made no choice AND the key is still free — a
+ * silently shadowed binding would be worse than a missing convenience
+ * key. After migration the result is written to v2 (one-time).
  * ------------------------------------------------------------------ */
 
-const KEYS_STORAGE_KEY = 'tap-tempo-v2:keys:v1';
+const KEYS_STORAGE_KEY = 'tap-tempo-v2:keys:v2';
+const KEYS_V1_STORAGE_KEY = 'tap-tempo-v2:keys:v1';
 
 /**
  * Validate/sanitize unknown data into a key mapping (pure, tested).
@@ -157,14 +167,79 @@ export function parseKeysSettings(raw) {
   return normalizeKeys(raw);
 }
 
+/**
+ * One-time migration v1 → v2 (pure, tested). `storedRaw` is the raw v1
+ * record; the output is full v2 DEFAULT_KEYS with the user's choices
+ * layered on. The decisive subtlety: v1's Clear button was DISABLED for
+ * unbound actions, so in v1 a null means different things per action —
+ * - stored code (non-null): a real user binding → kept verbatim, key claimed;
+ * - stored null on a v1-primary action (its v1 default was a code): a
+ *   deliberate unbinding → respected, stays null;
+ * - null/missing on toggleAuto (new in v2) or on the v1-optional actions
+ *   (their v1 default WAS null — nothing was ever "chosen"): the new v2
+ *   default fills in, unless another kept binding already occupies its
+ *   key (a silently shadowed binding would be worse than no key).
+ */
+export function migrateKeysV1ToV2(storedRaw) {
+  const raw = storedRaw && typeof storedRaw === 'object' ? storedRaw : {};
+  const out = {};
+  const taken = new Set();
+  // Pass 1 sanitizes the RAW record — deliberately NOT through
+  // normalizeKeys(), which would inject the v2 defaults (KeyA et al.)
+  // into a v1 record and invent bindings the user never had.
+  for (const { id } of KEY_FUNCTIONS) {
+    if (id in raw) {
+      const code = sanitizeCode(raw[id]);
+      if (code) {
+        out[id] = code;
+        taken.add(code);
+      }
+    }
+  }
+  for (const { id } of KEY_FUNCTIONS) {
+    if (out[id]) continue; // a kept user binding already decided this slot
+    const v2Default = DEFAULT_KEYS[id];
+    if (!v2Default) {
+      out[id] = null;
+      continue;
+    }
+    const existedInV1 = id in V1_DEFAULT_KEYS;
+    const explicitlyUnbound =
+      existedInV1 && V1_DEFAULT_KEYS[id] !== null && id in raw && sanitizeCode(raw[id]) === null;
+    if (explicitlyUnbound) {
+      out[id] = null;
+    } else {
+      out[id] = taken.has(v2Default) ? null : v2Default;
+    }
+  }
+  return out;
+}
+
 /** Same fail-silent strategy as loadSettings() (private mode, corrupt JSON). */
 export function loadKeysSettings() {
+  let migrated = null;
   try {
     const raw = JSON.parse(localStorage.getItem(KEYS_STORAGE_KEY) ?? 'null');
-    return parseKeysSettings(raw);
+    if (raw) return parseKeysSettings(raw);
   } catch {
-    return { ...DEFAULT_KEYS };
+    /* corrupt v2 → fall through to migration/defaults */
   }
+  try {
+    const v1Raw = JSON.parse(localStorage.getItem(KEYS_V1_STORAGE_KEY) ?? 'null');
+    if (v1Raw) {
+      migrated = migrateKeysV1ToV2(v1Raw);
+      // Write the migration through: one-time, and keys:v1 stays as backup.
+      try {
+        localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(migrated));
+      } catch {
+        /* storage blocked → migrate in memory only, every load re-derives */
+      }
+      return parseKeysSettings(migrated);
+    }
+  } catch {
+    /* corrupt v1 → defaults */
+  }
+  return { ...DEFAULT_KEYS };
 }
 
 /** Persist key bindings. Fails silently when storage is unavailable. */
@@ -182,4 +257,34 @@ export const keyActionOrder = KEY_FUNCTIONS.map((fn) => ({
   label: fn.label,
   optional: fn.optional === true,
 }));
+
+/* ------------------------------------------------------------------ *
+ * Right-pedal behavior in the Tap/Auto view — its own tiny versioned
+ * key (it belongs to the keyboard/pedals group but is a MODE, not a
+ * binding: 'tap' = register taps, 'auto' = toggle the microphone BPM).
+ * Stored as the string itself. Unknown/junk data → 'tap' (the default).
+ * ------------------------------------------------------------------ */
+
+const PEDAL_BEHAVIOR_KEY = 'tap-tempo-v2:pedalbehavior:v1';
+
+/** Validate into 'tap' | 'auto' (pure, tested). */
+export function parsePedalBehavior(raw) {
+  return raw === 'auto' ? 'auto' : 'tap';
+}
+
+export function loadPedalBehavior() {
+  try {
+    return parsePedalBehavior(JSON.parse(localStorage.getItem(PEDAL_BEHAVIOR_KEY) ?? 'null'));
+  } catch {
+    return 'tap';
+  }
+}
+
+export function savePedalBehavior(behavior) {
+  try {
+    localStorage.setItem(PEDAL_BEHAVIOR_KEY, JSON.stringify(parsePedalBehavior(behavior)));
+  } catch {
+    /* ignore */
+  }
+}
 

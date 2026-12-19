@@ -5,6 +5,42 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/); the
 project uses [SemVer](https://semver.org/). Series/measurement data is
 intentionally never persisted; only Settings are.
 
+## [0.6.0] — 2026-12-19
+
+### Added
+
+- **Letter-row defaults + Toggle Auto key** (branch `keyboard-controls`,
+  continued): **A** = Toggle Auto (mic start/stop, same logic as the 🎤
+  button, no view change, never STARTS while the metronome clicks),
+  **R** = Reset all (the full reset — auto + mic + metronome + series —
+  from BOTH views), **F** = full screen, **G** = show/hide graph.
+- **Right pedal behavior in Tap/Auto** (Settings + one-tap switch---
+  stored in its own `pedalbehavior:v1` key): *Tap tempo* (default) or
+  *Toggle Auto-BPM*. In auto mode the right pedal — and only in this
+  view — toggles Auto: mic opens/closes, latest readings kept on stop,
+  and a press NEVER both taps and toggles.
+- **Pedal indicator** in the auto bar: `↓ TAP` (blue) / `↓ AUTO`
+  (green) — shows the pedal's ACTUAL bound key (rebind to Space →
+  `SPACE TAP`; unbound → `NO KEY · TAP`) and the CONFIGURED role (AUTO
+  stays lit even when the mic is off). A real button: clicking it flips
+  the role, saved immediately, with a brief pop animation and a dialog-
+  synced Settings row. Hidden in Metronome view (the pedal always
+  taps/stops there).
+- **keys:v2 + migration**: the binding store moves from keys:v1 to v2.
+  Migration keeps every custom binding verbatim, respects explicit
+  unbindings of the primary actions, and fills A/R/F/G only where the
+  user made no choice and the key is free — a new default never shadows
+  an existing binding. Old keys:v1 file remains untouched as backup.
+
+### Changed
+
+- The header **Reset all** button, the **R** key and the ↑ context
+  action in Tap/Auto now share ONE full-reset function (auto off +
+  mic released + metronome stopped + everything wiped).
+- Tests: 7 new (77 total) — v2 defaults, one-time v1 migration
+  (customs kept, explicit clears respected, no shadowing), pedal
+  behavior parsing, short key labels.
+
 ## [0.5.0] — 2026-12-19
 
 ### Changed
