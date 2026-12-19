@@ -451,6 +451,7 @@
         <option value="E">E — kick-klocka: BPM ur kick-tidsstämplar (performance.now + medianfönster)</option>
         <option value="F">F — skalad: bibliotekets BPM × uppmätt klockkvot</option>
         <option value="R">R — spela in 30 s + offline-analys (Via egen knapp, se R-kortet)</option>
+        <option value="G">G — fönster: offline-analys i rullande 10-s-fönster var 2 s (jämförelse mot realtime)</option>
       </select>
       <p class="small muted">Läget gäller nästa Start (byt inte under pågående session). Kör ett läge i taget, Stoppa mellan varje. E och F kör samma uppsättning som A — de byter bara vilken BPM som är primär (avvikelse/klassificering räknas på den). Kick- och skalad-BPM mäts i alla lägen; R-cardet är oberoende av Starta lyssning. Kalibrera mot exakta klick/ton: <a href="./click.html">click.html</a> på en annan enhet.</p>
     </section>
@@ -472,6 +473,23 @@
         <div><dt>Kvot</dt><dd id="tone-quota">—</dd></div>
       </dl>
       <p class="small muted mono" id="tone-meta">sampleRate: — · fft: — · mätningar: 0</p>
+    </section>
+
+    <section class="card" id="window-card">
+      <h2>G: Fönster-analys (offline 10 s var 2 s)</h2>
+      <p class="small muted">Kör bibliotekets <em>offline</em>-funktion (analyzeFullBuffer — samma matematik som R-resultatets 120,05 på din iPad) på en rullande ringbuffer med de senaste 10 sekunderna, varannan sekund, parallellt med den vanliga realtidsanalysen på samma ljudström. Läser fönster-BPM ≈ 120 medan bibl. realtid läser ≈ 126 är realtidskedjan isolerad som felkälla. Endast aktiv i läge G.</p>
+      <dl class="stats">
+        <div><dt>OLD REALTIME BPM</dt><dd id="win-old-bpm">—</dd></div>
+        <div><dt>NEW WINDOWED BPM</dt><dd id="win-new-bpm">—</dd></div>
+        <div><dt>DIFFERENCE</dt><dd id="win-diff">—</dd></div>
+        <div><dt>CONFIDENCE</dt><dd id="win-conf">—</dd></div>
+      </dl>
+      <dl class="stats">
+        <div><dt>SAMPLE RATE</dt><dd id="win-rate">—</dd></div>
+        <div><dt>BUFFER DURATION</dt><dd id="win-buffer">—</dd></div>
+        <div><dt>ANALYSIS EXEC TIME</dt><dd id="win-exec">—</dd></div>
+      </dl>
+      <p class="small muted mono" id="win-diag">mottagna samplingar: — · förväntat: — · kvot: — · callbacks: — · klarade fönster: 0 · skippade: 0</p>
     </section>
 
     <section class="card" id="rec-card">

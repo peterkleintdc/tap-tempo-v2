@@ -24,6 +24,7 @@
  */
 
 import { computeBpm, median } from './tempo.js';
+import { createRingBuffer, createWindowedAnalyzer } from './windowed-analyzer.js';
 
 const LIB_URL = 'https://cdn.jsdelivr.net/npm/realtime-bpm-analyzer@6.3.1/dist/index.esm.js';
 
@@ -186,6 +187,60 @@ registerProcessor('raw-recorder', RawRecorder);
 const recorderModuleUrl = URL.createObjectURL(
   new Blob([RAW_RECORDER_WORKLET], { type: 'application/javascript' }));
 
+/**
+ * Mode G window-capture: streams raw mic samples to the main thread in
+ * ~2048-frame batches so a main-thread ring buffer can hold the last 10 s.
+ * The staging buffer is allocated ONCE per capture and reused: postMessage
+ * serializes (clones) at call time, so overwriting it afterwards is safe —
+ * the audio callback does no per-sample allocations.
+ */
+const WINDOW_RECORDER_WORKLET = `
+class WindowRecorder extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.staging = new Float32Array(2048); // ~43 ms at 48 kHz
+    this.fill = 0;
+    this.frames = 0;
+    this.calls = 0;
+    this.collecting = false;
+    this.port.onmessage = (e) => {
+      if (e.data === 'start') {
+        this.fill = 0;
+        this.frames = 0;
+        this.calls = 0;
+        this.collecting = true;
+      } else if (e.data === 'stop') {
+        this.collecting = false;
+      }
+    };
+  }
+  process(inputs) {
+    this.calls++;
+    const channel = inputs[0] && inputs[0][0];
+    if (this.collecting && channel && channel.length) {
+      let i = 0;
+      while (i < channel.length) {
+        const space = this.staging.length - this.fill;
+        const n = Math.min(space, channel.length - i);
+        this.staging.set(channel.subarray(i, i + n), this.fill);
+        this.fill += n;
+        i += n;
+        this.frames += n;
+        if (this.fill === this.staging.length) {
+          // postMessage clones at call time — staging is reusable right after.
+          this.port.postMessage({ n: this.fill, samples: this.staging, frames: this.frames, calls: this.calls });
+          this.fill = 0;
+        }
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('window-recorder', WindowRecorder);
+`;
+const windowRecorderModuleUrl = URL.createObjectURL(
+  new Blob([WINDOW_RECORDER_WORKLET], { type: 'application/javascript' }));
+
 const CSV_COLUMNS = [
   'timestamp', 'session', 'mode',
   'bpm', 'bpm_exact', 'confidence', 'candidates',
@@ -217,6 +272,14 @@ const ui = {
   diagGraph: $('diag-graph'),
   diagUa: $('diag-ua'),
   diagProcess: $('diag-process'),
+  winOldBpm: $('win-old-bpm'),
+  winNewBpm: $('win-new-bpm'),
+  winDiff: $('win-diff'),
+  winConf: $('win-conf'),
+  winRate: $('win-rate'),
+  winBuffer: $('win-buffer'),
+  winExec: $('win-exec'),
+  winDiag: $('win-diag'),
   recButton: $('rec-button'),
   recAbort: $('rec-abort'),
   recSamples: $('rec-samples'),
@@ -291,6 +354,9 @@ const state = {
   diagnosis: null,
   clock: { startPerf: null, lastPost: null, totalSamples: 0,
            quotient: null, quotientTotal: null, workletOk: false },
+  // Läge G: ring + windowed analyzer (mode G only; isolated from R/ton).
+  window: { ring: null, analyzer: null, stats: { frames: 0, calls: 0 },
+            startedAt: 0, last: null },
   // Tid-kedjan: alla länkar i ljudets tidsberäkning, var och en × verklig tid.
   chain: { ctxAnchor: null, ctxAnchorPerf: null, ctxRatio: null,
            audioBase: null, audioBasePerf: null, maxTo: 0,
@@ -1094,15 +1160,27 @@ async function startListening() {
     state.chain = { ctxAnchor: null, ctxAnchorPerf: null, ctxRatio: null,
                     audioBase: null, audioBasePerf: null, maxTo: 0,
                     audioRatio: null, toneEma: null, procRate: null };
+    state.window = { ring: null, analyzer: null, stats: { frames: 0, calls: 0 },
+                     startedAt: 0, last: null };
+    renderBpmCards();
     renderDiagnosis();
     resetSessionDisplay();
     renderStatus();
+    // 9. Mode G: window recorder + rolling offline analysis in parallel
+    //    with the untouched realtime analyzer (same source, own worklet).
+    if (state.mode === 'G') {
+      void setupWindowCapture(audioContext, source);
+    }
     state.timer = setInterval(() => {
       renderElapsed();
       renderActivity();
       updateClockRender();
       updateChainRender();
       maybeWeakSignalHint();
+      if (state.mode === 'G' && state.window.analyzer) {
+        state.window.analyzer.tick();
+        renderWindowCard();
+      }
     }, 100);
     showMessage(`Session #${state.session} igång (läge ${state.mode}) — mikrofonen är öppen.`, 'info');
   } catch (err) {
@@ -1203,6 +1281,108 @@ ui.logClear.addEventListener('click', () => {
 loadLibrary().catch(() => {
   // Silent: the Start handler reports it properly when actually used.
 });
+
+/* ------------------------------------------------------------- läge G */
+
+/** Chunks from the window-recorder worklet: cumulative stats + samples. */
+function onWindowChunk(batch) {
+  if (!state.window.ring || batch.n == null) return;
+  state.window.ring.write(batch.samples);
+  state.window.stats.frames = batch.frames;
+  state.window.stats.calls = batch.calls;
+}
+
+/** Comparison card + diagnostic counters (called ~1/s + on results). */
+function renderWindowCard(result) {
+  const ctxRate = state.diagnosis?.ctxRate;
+  const oldBpm = state.reading?.bpm;
+  const last = state.window.last;
+  const newReading = last?.reading;
+  const newBpm = newReading?.bpm ?? null;
+
+  ui.winOldBpm.textContent = oldBpm != null ? String(oldBpm) : '—';
+  ui.winNewBpm.textContent = newBpm != null ? String(newBpm) : '—';
+  ui.winDiff.textContent = (oldBpm != null && newBpm != null)
+    ? `${newBpm - oldBpm > 0 ? '+' : ''}${newBpm - oldBpm} BPM`
+    : '—';
+  ui.winConf.textContent = newReading?.confidence == null
+    ? '—'
+    : `${Math.round(newReading.confidence * 100)} %`;
+  ui.winRate.textContent = ctxRate != null ? `${ctxRate} Hz` : '—';
+  if (state.window.ring && ctxRate) {
+    const dur = state.window.ring.filled() / ctxRate;
+    ui.winBuffer.textContent = `${dur.toFixed(1)} s / 10 s`;
+  }
+  const exec = last?.executionMs;
+  const avg = state.window.analyzer?.averageExecutionMs;
+  ui.winExec.textContent = exec == null
+    ? '—'
+    : `${Math.round(exec)} ms (medel ${avg == null ? '—' : Math.round(avg)})`;
+
+  if (state.window.ring && ctxRate) {
+    const frames = state.window.stats.frames;
+    const elapsedS = Math.max(0.001, (performance.now() - state.window.startedAt) / 1000);
+    const expected = ctxRate * elapsedS;
+    const ratio = frames / expected;
+    const w = state.window.analyzer;
+    ui.winDiag.textContent =
+      `mottagna samplingar: ${frames.toLocaleString('sv-SE')} · förväntat: ${Math.round(expected).toLocaleString('sv-SE')} · ` +
+      `kvot: ${ratio.toFixed(3)} · callbacks: ${state.window.stats.calls.toLocaleString('sv-SE')} · ` +
+      `klara fönster: ${w ? w.completed : 0} · skippade: ${w ? w.skipped : 0}`;
+  }
+}
+
+/**
+ * Mode G only: attach the window recorder to the same source node as the
+ * library's own analyzer (its behavior untouched), build the 10 s ring at
+ * the CONTEXT's actual sample rate, and start the non-overlapping 2 s
+ * window schedule. tick() is driven by the session's existing interval.
+ */
+async function setupWindowCapture(ctx, source) {
+  try {
+    await ctx.audioWorklet.addModule(windowRecorderModuleUrl);
+    const node = new AudioWorkletNode(ctx, 'window-recorder', { outputChannelCount: [1] });
+    source.connect(node);
+    node.port.onmessage = (event) => onWindowChunk(event.data);
+    state.window.ring = createRingBuffer(Math.round(10 * ctx.sampleRate));
+    state.window.stats = { frames: 0, calls: 0 };
+    state.window.startedAt = performance.now();
+    state.window.analyzer = createWindowedAnalyzer({
+      intervalMs: 2000,
+      getSnapshot: () => {
+        const ring = state.window.ring;
+        // Null until the full 10 s is captured — not counted as skipped.
+        if (ring.filled() < ring.capacity) return null;
+        const out = new Float32Array(ring.capacity); // one alloc per window (main thread)
+        ring.readWindow(out);
+        return out;
+      },
+      analyze: async (snapshot) => {
+        // THE reuse point: the library's offline algorithm, byte-for-byte
+        // the same function that read 120.05 on the iPad recording.
+        const { analyzeFullBuffer } = await loadLibrary();
+        const ab = new AudioBuffer({
+          numberOfChannels: 1,
+          length: snapshot.length,
+          sampleRate: ctx.sampleRate,
+        });
+        ab.copyToChannel(snapshot, 0);
+        return analyzeFullBuffer(ab);
+      },
+      onResult: (result) => {
+        state.window.last = result;
+        renderWindowCard(result);
+      },
+      onError: (error) => {
+        showMessage(`Fönsteranalysfel: ${error instanceof Error ? error.message : String(error)}`, 'info');
+      },
+    });
+    node.port.postMessage('start');
+  } catch (err) {
+    // Mode G degrades to plain A-mode with a note if worklets don't start.
+    showMessage(`Fönsterinspelningen kunde inte startas: ${err instanceof Error ? err.message : String(err)}`, 'info');
+  }
+}
 
 /* --------------------------------------------------------------- tontest */
 
