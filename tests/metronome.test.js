@@ -13,7 +13,7 @@
  */
 
 import { test, assert, assertClose, report } from './harness.js';
-import { clampBpm, metronomeBpmOnSwitch, createTempoTapRoll } from '../js/mode.js';
+import { clampBpm, metronomeBpmOnSwitch, createTempoTapRoll, pickAutoBpm, freshTapBpm } from '../js/mode.js';
 import { secondsPerBeat, createBeatClock } from '../js/beat-clock.js';
 import { createTempoEngine } from '../js/tempo.js';
 import { parseMetronomeSettings, DEFAULT_METRONOME_SETTINGS } from '../js/settings.js';
@@ -238,6 +238,75 @@ test('parseMetronomeSettings: strict booleans and known visual modes', () => {
 test('parseMetronomeSettings: rounds numerics', () => {
   assert(parseMetronomeSettings({ bpm: 132.6 }).bpm === 133);
   assertClose(parseMetronomeSettings({ volume: 0.456 }).volume, 0.46, 0.0001);
+});
+
+/* ---------------- auto-BPM display selection (pure) ----------------
+   The auto engine (js/autoBpm.js) is browser-only, but everything it
+   feeds is decided here: which value displays, and when tapping steers
+   the choice. Spec example: auto hears 120, the player taps ~60 → 60. */
+
+test('pickAutoBpm: without a fresh tap the library main value is shown untouched', () => {
+  const r = pickAutoBpm(126, [{ bpm: 126, relation: 'top' }, { bpm: 63, relation: 'half' }], null);
+  assert(r.bpm === 126 && r.viaTap === false && r.label === null);
+  assert(pickAutoBpm(118, [], 0).bpm === 118, 'a nonsense tap count is no guidance');
+});
+
+test('pickAutoBpm: null/garbage engine value → null (no display at all)', () => {
+  assert(pickAutoBpm(null, [], 60) === null);
+  assert(pickAutoBpm(Number.NaN, [], 60) === null);
+  assert(pickAutoBpm(0) === null);
+});
+
+test('pickAutoBpm: the spec example — auto 120, taps ~60 → 60 ("½ via tap")', () => {
+  // Even when the half candidate is missing entirely, the derived ×0.5 wins.
+  const r = pickAutoBpm(122, [{ bpm: 122, relation: 'top' }], 61.4);
+  assert(r.bpm === 61, '122/2 = 61, nearest to the tapped ~61');
+  assert(r.viaTap === true);
+  assert(r.label === '½ via tap');
+});
+
+test('pickAutoBpm: nearest among candidates AND derived multiples wins', () => {
+  // Auto 121, tap 82: candidates are 121 / 60.5-ish; nearest is ⅔×121 ≈ 80.67 → 81.
+  const r = pickAutoBpm(121, [{ bpm: 121, relation: 'top' }, { bpm: 61, relation: 'half' }], 82);
+  assert(r.bpm === 81 && r.label === '⅔ via tap');
+  // 1.5× also applies when no candidate is near: tap ~179 of a 120 song → 180.
+  const r2 = pickAutoBpm(120, [{ bpm: 120, relation: 'top' }], 179);
+  assert(r2.bpm === 180 && r2.label === '1½ via tap');
+  // 2×: a fast player tapping the double-time of a 61 analysis.
+  const r3 = pickAutoBpm(61, [{ bpm: 61, relation: 'top' }], 121);
+  assert(r3.bpm === 122 && r3.label === '2× via tap');
+});
+
+test('pickAutoBpm: exact tie keeps the library main value', () => {
+  // tap 150 == midpoint of 120 and 180 (1.5×): distance 30 both — main wins.
+  const r = pickAutoBpm(120, [{ bpm: 120, relation: 'top' }], 150);
+  assert(r.bpm === 120 && r.viaTap === true);
+});
+
+test('pickAutoBpm: solid vs hollow is reported through viaTap', () => {
+  assert(pickAutoBpm(90, [{ bpm: 90 }], 45.5).viaTap === true);
+});
+
+test('freshTapBpm: live estimate leads while tapping', () => {
+  const state = { phase: 'tapping', liveBpm: 63.4, lastSeries: { bpm: 61 } };
+  assertClose(freshTapBpm(state, 1000, 1500, 3000), 63.4, 0.001);
+});
+
+test('freshTapBpm: the just-locked series speaks inside the window', () => {
+  const state = { phase: 'locked', liveBpm: null, lastSeries: { bpm: 61 } };
+  assert(freshTapBpm(state, 5000, 5500, 3000) === 61);
+});
+
+test('freshTapBpm: guidance expires with the series timeout window', () => {
+  const state = { phase: 'locked', lastSeries: { bpm: 61 } };
+  assert(freshTapBpm(state, 0, 3001, 3000) === null, '3.001 s of silence = stale');
+  assert(freshTapBpm(state, null, 100, 3000) === null, 'never tapped → no guidance');
+  const staleSeries = { phase: 'locked', lastSeries: { bpm: 61 } };
+  assert(freshTapBpm(staleSeries, 10000, 99950, 3000) === null,
+    'an old lock plus fresh single tap above timeout is stale too');
+  const oneTap = { phase: 'tapping', liveBpm: null };
+  assert(freshTapBpm(oneTap, 99900, 99950, 3000) === null,
+    'a single fresh tap has no tempo estimate yet');
 });
 
 /* ---------------- report ---------------- */

@@ -13,6 +13,7 @@
   --green: #2ea043;
   --yellow: #d29922;
   --red: #f85149;
+  --blue: #58a6ff; /* the auto (mic) layer in the graph + its chips */
   /* Background stages: saturated but dark enough that white text stays
      readable (checked >= ~3.4:1, fine for the huge/large text used here). */
   --green-bg: #1a7f37;
@@ -52,9 +53,10 @@ body {
   height: 100dvh;
 
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   grid-template-areas:
     "header"
+    "autobar"
     "tap"
     "history";
 }
@@ -148,6 +150,64 @@ body {
 .btn-primary {
   background: var(--green-bg);
   border-color: transparent;
+}
+
+/* ---------- Auto (microphone) bar ----------
+   The mic's control surface: on/off, status chip, tap-guidance chip and
+   (iOS only) the known-issue note. Visible in BOTH modes and in immersive
+   mode on purpose — it is function, not chrome, and the mic must always
+   be visibly stoppable. */
+
+#auto-bar {
+  grid-area: autobar;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px calc(env(safe-area-inset-right, 0px) + 12px) 8px
+    calc(env(safe-area-inset-left, 0px) + 12px);
+  border-bottom: 1px solid var(--border);
+}
+
+#auto-toggle[aria-pressed="true"] {
+  background: var(--green-bg);
+  border-color: transparent;
+}
+
+.auto-chip {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: clamp(13px, 2.2vmin, 17px);
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.auto-chip.auto-listening,
+.auto-chip.auto-settling {
+  color: var(--text);
+  border-color: #4a5360;
+}
+
+/* Locked is the good state: say so with the green. */
+.auto-chip.auto-locked {
+  background: var(--green-bg);
+  border-color: transparent;
+  color: #fff;
+}
+
+/* The tap-guidance chip ("½ via tap"): deliberately quiet, in auto blue. */
+.auto-via {
+  color: var(--blue);
+  font-weight: 700;
+  font-size: clamp(13px, 2.2vmin, 17px);
+}
+
+.auto-ios-note {
+  width: 100%;
+  color: var(--muted);
+  font-size: clamp(11px, 1.8vmin, 13px);
 }
 
 /* ---------- Tap zone ---------- */
@@ -307,7 +367,37 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
+
+/* Color key for the graph: tap verdict dots + the auto blue. */
+.graph-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-inline: auto;
+  color: var(--muted);
+  font-size: clamp(11px, 1.8vmin, 14px);
+  white-space: nowrap;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.swatch-green { background: var(--green); }
+.swatch-yellow { background: var(--yellow); }
+.swatch-red { background: var(--red); }
+.swatch-auto { background: var(--blue); }
 
 .history-title {
   color: var(--muted);
@@ -349,10 +439,11 @@ body {
 @media (orientation: landscape) and (min-width: 640px) {
   body {
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas:
-      "header header"
-      "tap    history";
+      "header  header"
+      "autobar autobar"
+      "tap     history";
   }
 
   #history {

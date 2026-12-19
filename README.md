@@ -3,7 +3,8 @@
 A tiny, dependency-free web app for musicians: **tap the tempo of a song,
 then re-tap later (e.g. mid-rehearsal) to see if you drifted** from the
 original tempo — plus a **Metronome mode** that clicks at any tempo, with
-live tap-to-set.
+live tap-to-set. A third mode of input, **Auto (mic)**, hears the tempo of
+a live band through the microphone.
 
 - First series you tap becomes the **reference**.
 - Every series after that shows its **deviation from the reference** with a
@@ -16,7 +17,9 @@ live tap-to-set.
   is shown — readable from several meters away.
 
 No frameworks, no build step, no npm install. Plain HTML + CSS + vanilla
-JavaScript (ES modules).
+JavaScript (ES modules). The only third-party code is the pinned
+`realtime-bpm-analyzer` library behind the Auto (mic) feature, loaded as
+one ESM file from a CDN — all analysis still runs **on-device**.
 
 ## How to use
 
@@ -35,14 +38,18 @@ tempo:
   the reference (series 1)** — subsequent re-taps are measured *against the
   tempo you were clicking*. The handoff is visible as
   *"Reference locked: … BPM"*.
+- **Auto (mic) survives a mode switch**; only *starting the metronome*
+  stops it (see *Auto BPM (microphone)* below).
 
 ### Pedal & keys — per mode
 
 | Key / pedal | Tap mode | Metronome mode |
 | --- | --- | --- |
 | **Right Arrow** (right pedal) | tap (measure tempo) | tap a new tempo — rolling last-8 + outlier filter, **applies from the 3rd tap**, live while playing |
-| **Left Arrow** (left pedal) | reset all series | not playing → **Start** · playing → **Stop and switch to Tap mode** (metronome BPM becomes the reference) |
+| **Left Arrow** (left pedal) | reset all series | not playing → **Start** — at the current **auto tempo** when auto has a value (else unchanged behavior) · playing → **Stop and switch to Tap mode** (metronome BPM becomes the reference) |
 | **Up / Down Arrow** | — | ±1 BPM (hold = repeat) |
+
+(The same auto→metronome handoff also runs on the ▶ **Start** button.)
 
 ### Tapping (Tap mode)
 
@@ -145,6 +152,59 @@ but `beatsPerBar` is a parameter throughout.
 - On **iPhone/iPad the ringer switch (Silent mode) also mutes Web Audio**.
   Flip the switch if the metronome is silent but visuals run.
 
+### Auto BPM (microphone)
+
+The bar between the header and the stage — **🎤 Auto** — lets the app hear
+the tempo of the room: point the mic at the music, press **Auto**, and the
+big number follows the band. Press again (**Stop auto**) and the
+microphone is released completely (tracks stopped, audio context closed —
+the recording indicator goes away). It works in **both modes**, and stays
+visible in full-screen mode: the mic must always be stoppable where you
+can see it.
+
+- **Status**: the chip walks `Auto off → Listening… → Stabilising… →
+  Locked`, with the engine's **confidence in %** once it is known (readings
+  outside the library's 90–180 BPM range show a dash instead). The same
+  status + confidence is mirrored on the stage while tapping is idle.
+- **Tap as the guide**: while your taps are fresh (the same 3-second
+  window everything else uses), the SHOWED auto value is the analyzed
+  tempo's octave/third neighbor nearest to your tapping — compared against
+  the library's candidates **and** the derived ×½, ×2, ×⅔ and ×1½ values
+  even when no candidate matches them. Example: the analysis hears 120 but
+  you tap around 60 → the app shows **60** with a discreet blue **“½ via
+  tap”** chip. Without fresh taps the library's own value is shown.
+- **Into the metronome**: starting the click (**Left Arrow** while
+  stopped, or the ▶ button) in Metronome mode preloads it with the
+  current auto tempo, rounded exactly like a tap tempo. With no auto
+  value the old behavior applies unchanged (tap reference / last saved /
+  120). If the metronome is already playing, Left Arrow behaves exactly
+  as before (stop → back to Tap mode).
+- **The metronome pauses auto**: any metronome start stops auto and
+  drops the mic. Stopping the metronome does **not** restart auto —
+  press Auto again yourself.
+- **The graph**: auto readings appear in the same graph as the tap
+  series, as their own **blue** line (dot colors in the legend above the
+  graph: green/yellow/red = tap verdicts, blue = auto). **Hollow blue
+  dots** mark readings where the tap tempo steered the choice. The last
+  point pulses while readings flow — same provisional convention as the
+  tap line — and the enlarging view (⤢ / tap the graph) works identically.
+- **Understandable trouble messages**: microphone denied, no mic, mic
+  busy, CDN unreachable, and a hint when the room is simply too quiet
+  (no reading and not a single kick after ~15 s) — shown on the stage.
+- **iOS/iPadOS**: on Apple devices auto may show a tempo a few percent
+  too high (known WebKit problem — established during the
+  auto-bpm-test work, see the experiment section below). While the mic
+  is on there, a discreet note says so.
+
+Under the hood: the pinned `realtime-bpm-analyzer@6.3.1` (Apache-2.0)
+from jsDelivr, opened exactly like the validated test-page setup —
+`liveInput` with echo cancellation / noise suppression / auto gain
+**off**, default AudioContext created and resumed inside the button
+press, mic never played back through the speakers. All isolation lives in
+`js/autoBpm.js` (`start()` / `stop()` / `isRunning()` + `reading`,
+`locked`, `status`, `error` events), so the rest of the app never sees
+the library — and a native engine can replace it later per-platform.
+
 ### With an AirTurn pedal
 
 The app listens for plain **arrow keys**, which is how Bluetooth pedals like
@@ -192,7 +252,8 @@ browsers.)
 ## Run the tests
 
 Zero-dependency pure-function tests (tempo logic, clamping, mode handoffs,
-tap-to-set roll, metronome scheduler math, settings validation):
+tap-to-set roll, metronome scheduler math, auto-BPM display selection,
+settings validation):
 
 ```sh
 npm test                       # = node tests/tempo.test.js + node tests/metronome.test.js
@@ -206,7 +267,9 @@ A **standalone test page** (only reached via the small "Live BPM test" link,
 fixed in the bottom-right corner, hidden in full-screen mode) that measures
 how well the [`realtime-bpm-analyzer`](https://www.realtime-bpm-analyzer.com/guide/bpm-from-microphone)
 library finds a live band's tempo through a microphone in a rehearsal room.
-The app itself does not use the library — this page exists to evaluate it.
+This page is the lab that validated the exact setup (library version, CDN
+load, `liveInput`, EC/NS/AGC off) that the app's **Auto (mic)** feature now
+uses — the page itself stays unchanged for further experiments.
 
 - The library is pinned to **realtime-bpm-analyzer@6.3.1** (Apache-2.0) and
   loaded as a single ESM file from jsDelivr — no build step. The npm ESM

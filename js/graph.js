@@ -13,7 +13,13 @@
  * from a self-stopping requestAnimationFrame loop in main.js — while
  * nothing is being tapped the canvas is never redrawn (zero animation
  * frames at rest). When the series locks, the caller simply stops passing
- * it as `live` and the point becomes a normal filled dot.
+ * it as `live` and the point becomes a normal solid dot.
+ *
+ * The `auto` parameter adds a SECOND line in the same plot: the auto (mic)
+ * readings, in their own unmistakable blue, sharing the y axis but with
+ * their own left→right sample x-axis. Tap-guided choices ("½ via tap")
+ * are drawn hollow. The last auto point pulses while auto runs, exactly
+ * like the tap provisional point.
  *
  * No tempo math lives HERE: drawing consumes engine state. The only logic
  * used is rateDeviation(), so the provisional point gets the same verdict
@@ -25,6 +31,9 @@ import { rateDeviation } from './tempo.js';
 const GREEN = '#2ea043';
 const YELLOW = '#d29922';
 const RED = '#f85149';
+const AUTO_BLUE = '#58a6ff'; // the auto (mic) points' own unmistakable color
+const AUTO_LINE = 'rgba(88, 166, 255, 0.55)';
+const AUTO_DIM = 'rgba(88, 166, 255, 0.35)'; // hollow (tap-guided) points
 const MUTED = 'rgba(141, 150, 160, 0.9)';
 const LINE = 'rgba(240, 246, 252, 0.85)';
 // Neutral tint of the provisional point before a reference exists.
@@ -42,8 +51,14 @@ const RATING_COLORS = { green: GREEN, yellow: YELLOW, red: RED };
  * @param {{ bpm: number, deviation: number|null } | null} [live]
  *   the series in progress as a provisional last point, if any
  * @param {number} [now] monotonic ms; advances the provisional pulse
+ * @param {{ points: Array<{bpm: number, viaTap: boolean}>,
+ *           live: {bpm: number, viaTap: boolean}|null } | null} [auto]
+ *   the auto (mic) readings as a SECOND line: committed `points` plus the
+ *   current `live` value (the last point, pulsing while auto runs — same
+ *   provisional convention as the tap live point). Points carrying
+ *   `viaTap` are drawn hollow: the tap tempo steered that choice.
  */
-export function drawGraph(canvas, series, { greenThreshold, yellowThreshold }, live = null, now = 0) {
+export function drawGraph(canvas, series, { greenThreshold, yellowThreshold }, live = null, now = 0, auto = null) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
@@ -69,9 +84,10 @@ export function drawGraph(canvas, series, { greenThreshold, yellowThreshold }, l
   const s = Math.max(1, Math.min(2.4, cssH / 320));
 
   const liveBpm = live ? live.bpm : null;
+  const hasAutoData = !!auto && (auto.points.length > 0 || auto.live != null);
   const totalSlots = series.length + (liveBpm == null ? 0 : 1);
 
-  if (totalSlots === 0) {
+  if (totalSlots === 0 && !hasAutoData) {
     hint(ctx, cssW, cssH, 'No series yet — the first one becomes the reference', s);
     return;
   }
@@ -82,8 +98,14 @@ export function drawGraph(canvas, series, { greenThreshold, yellowThreshold }, l
   // safe/warning zones are always visible — never clipped off-screen.
   const values = series.map((pt) => pt.bpm);
   if (liveBpm != null) values.push(liveBpm);
-  let dataMax = Math.max(...values);
-  let dataMin = Math.min(...values);
+  if (auto) {
+    for (const pt of auto.points) values.push(pt.bpm);
+    if (auto.live != null) values.push(auto.live.bpm);
+  }
+  // Auto runs but nothing measured yet (or only the empty-list hint path):
+  // fall back to a sane neutral window around 120 so the axes still exist.
+  let dataMax = values.length > 0 ? Math.max(...values) : 124;
+  let dataMin = values.length > 0 ? Math.min(...values) : 116;
   if (refBpm != null) {
     dataMax = Math.max(refBpm + yellowThreshold, dataMax);
     dataMin = Math.min(refBpm - yellowThreshold, dataMin);
@@ -186,6 +208,47 @@ export function drawGraph(canvas, series, { greenThreshold, yellowThreshold }, l
   series.forEach((pt, i) => {
     label(ctx, `#${pt.n}`, xAt(i), cssH - 2, 'center', MUTED, s);
   });
+
+  // ---- Auto (mic) layer: its OWN blue line with the same x span as the
+  // plot, sharing the y axis. Two axes over one plot is a deliberate
+  // trade (tap = per-series slots, auto = per-reading samples); the line
+  // colors + the legend in the history bar keep the layers apart.
+  if (hasAutoData) {
+    const autoPts = [...auto.points];
+    if (auto.live != null) autoPts.push({ ...auto.live, isLive: true });
+    const n = autoPts.length;
+    const axAt = (i) =>
+      n === 1
+        ? marginL + plotW / 2 // a single reading is centered, like a lone tap point
+        : marginL + (i * plotW) / (n - 1);
+
+    if (n > 1) {
+      ctx.strokeStyle = AUTO_LINE;
+      ctx.lineWidth = 2 * s;
+      ctx.beginPath();
+      autoPts.forEach((pt, i) => {
+        if (i === 0) ctx.moveTo(axAt(i), yAt(pt.bpm));
+        else ctx.lineTo(axAt(i), yAt(pt.bpm));
+      });
+      ctx.stroke();
+    }
+
+    autoPts.forEach((pt, i) => {
+      const isLive = pt.isLive === true;
+      const pulse = isLive ? 1 + 0.15 * Math.sin(now / 170) : 1;
+      ctx.beginPath();
+      ctx.arc(axAt(i), yAt(pt.bpm), 4.5 * s * pulse, 0, Math.PI * 2);
+      if (pt.viaTap) {
+        // Hollow = the tap tempo steered this choice (see auto bar chip).
+        ctx.strokeStyle = isLive ? AUTO_BLUE : AUTO_DIM;
+        ctx.lineWidth = 2 * s;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = AUTO_BLUE;
+        ctx.fill();
+      }
+    });
+  }
 }
 
 function band(ctx, x, w, yHigh, yLow, color) {

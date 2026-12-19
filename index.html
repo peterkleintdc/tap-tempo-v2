@@ -42,6 +42,21 @@
   <button id="immersive-exit" class="btn immersive-exit" type="button"
           aria-label="Exit full-screen mode">⛶ Exit</button>
 
+  <!-- Auto (microphone) bar: THE mic control. Deliberately its own section
+       OUTSIDE #tap-zone (a press here must never register as a tempo tap)
+       and OUTSIDE #metro-tapfield for the same reason. Visible in both
+       modes AND in immersive mode: it is function, not chrome — the mic
+       must always be stoppable where the user can see it. -->
+  <section id="auto-bar" aria-label="Automatic tempo from the microphone">
+    <button id="auto-toggle" class="btn" type="button" aria-pressed="false">🎤 Auto</button>
+    <span id="auto-chip" class="auto-chip auto-off" aria-live="polite">Auto off</span>
+    <span id="auto-via" class="auto-via" hidden></span>
+    <!-- Discreet known-issue note, only on iOS/iPadOS while auto runs
+         (WebKit can read the tempo a few percent too high — README). -->
+    <span id="auto-ios-note" class="auto-ios-note" hidden>iOS/iPadOS: auto may show a tempo a few
+      percent too high (known WebKit issue).</span>
+  </section>
+
   <!-- The tap zone is the app: huge on purpose, for fingers on stage and
        for pedal users who tap without looking. Click / touch / pen all
        arrive as one pointerdown; the Right Arrow pedal key works too. -->
@@ -90,10 +105,21 @@
 
   <!-- History: list of every series plus the canvas graph. Series live in
        memory only (intentionally) — settings are the persisted state. (Tap
-       mode only: body.mode-metronome hides this whole section.) -->
+       mode only: body.mode-metronome hides this whole section.) Auto (mic)
+       readings appear in the SAME graph as their own blue layer; the
+       legend below explains the colors. -->
   <section id="history" aria-label="Measured series">
     <div class="history-bar">
       <span class="history-title">History</span>
+      <!-- Color key for the graph: tap series (verdict colors) vs auto (blue). -->
+      <span class="graph-legend">
+        <span class="legend-item" title="Tap series: green / yellow / red is the verdict vs the reference">
+          <i class="swatch swatch-green"></i><i class="swatch swatch-yellow"></i><i class="swatch swatch-red"></i>tap
+        </span>
+        <span class="legend-item" title="Auto from the microphone; hollow = the tap tempo steered the choice">
+          <i class="swatch swatch-auto"></i>auto
+        </span>
+      </span>
       <button id="graph-expand" class="btn btn-small" type="button" aria-haspopup="dialog">⤢ Enlarge</button>
     </div>
     <ol id="series-list" class="series-list"></ol>

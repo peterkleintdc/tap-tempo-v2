@@ -3,8 +3,8 @@
  * All the app's side effects live here — listeners, lock timer, pulse
  * animation loop, graph dialog, immersive mode (CSS class toggling +
  * native Fullscreen API lifecycles), metronome mode wiring (audio start,
- * beat visuals, long-press buttons), wake lock, settings dialog — so the
- * modules it imports stay testable and reusable.
+ * beat visuals, long-press buttons), auto-BPM (mic) wiring, wake lock,
+ * settings dialog — so the modules it imports stay testable and reusable.
  *
  * Timing rules for the whole app:
  * - Tap timestamps: `eventClockMs`/`nowMs`, i.e. the monotonic
@@ -13,6 +13,9 @@
  * - Metronome beats: the AUDIO clock inside js/metronome.js; the rAF loop
  *   here only consumes due beats for the visuals. setInterval drives
  *   neither (it coarsely ticks the series timeouts only).
+ * - Auto (mic): the ANALYSIS engine owns its own audio chain entirely
+ *   (js/autoBpm.js); this file only consumes its events and decides what
+ *   to display (the pure choice math lives in js/mode.js).
  */
 
 import { createTempoEngine } from './tempo.js';
@@ -21,7 +24,14 @@ import { loadMetronomeSettings, saveMetronomeSettings } from './settings.js';
 import { initUi } from './ui.js';
 import { createWakeLock } from './wakelock.js';
 import { createMetronome } from './metronome.js';
-import { clampBpm, metronomeBpmOnSwitch, createTempoTapRoll } from './mode.js';
+import { createAutoBpm } from './autoBpm.js';
+import {
+  clampBpm,
+  metronomeBpmOnSwitch,
+  createTempoTapRoll,
+  pickAutoBpm,
+  freshTapBpm,
+} from './mode.js';
 import { createVisual } from './visuals.js';
 
 const settings = loadSettings();
@@ -43,6 +53,70 @@ const flashVisual = createVisual(
 );
 
 let currentMode = 'tap';
+
+/* ---------- Auto (microphone) tempo: state + plumbing ----------
+   The engine (js/autoBpm.js) is the ONLY piece that knows the library;
+   everything below stores its output, decides which auto value to SHOW
+   (tap guidance included, via pure helpers from mode.js) and routes
+   events into the same render pipeline as taps. */
+const autoEngine = createAutoBpm();
+const autoUi = {
+  status: 'off', // off | listening | settling | locked
+  reading: null, // last reading { bpm, bpmExact, confidence, candidates }
+  confidence: null,
+  display: null, // what the UI shows right now { bpm, viaTap, label }
+  points: [], // committed graph points [{ bpm, viaTap }] (memory only, like series)
+  lastPointMs: 0,
+  hint: null, // { kind, tone: 'red'|'yellow'|'info', text } — error/hint text
+};
+
+// Graph point sampling: roughly ONE committed auto point every 2 s is
+// enough to read a tempo trend; the live value updates the last point in
+// real time between commits (same provisional-point idea as tapping).
+const AUTO_POINT_GAP_MS = 2000;
+const AUTO_POINT_MAX = 40;
+/** The provisional auto point pulses for a moment after each reading. */
+const AUTO_PULSE_MS = 1400;
+
+/** Monotonic ms of the most recent tap anywhere in Tap mode (null when none). */
+let lastTapMs = null;
+
+/**
+ * The auto value to display right now: the library's value, or — when a
+ * fresh tap tempo exists inside the SAME window everything else uses (the
+ * series timeout) — the nearest candidate/derived multiple to it.
+ */
+function currentAutoDisplay(now) {
+  const reading = autoUi.reading;
+  if (!reading || !Number.isFinite(reading.bpm)) return null;
+  const tap = freshTapBpm(lastState, lastTapMs, now, settings.timeoutMs);
+  return pickAutoBpm(reading.bpm, reading.candidates, tap);
+}
+
+/**
+ * Snapshot for ui.render/drawGraphs: null when auto has nothing to show,
+ * so the tap-only UI path runs byte-identical to before.
+ */
+function autoView() {
+  const active = autoEngine.isRunning();
+  const emptyAfterRun = !active && autoUi.points.length === 0;
+  if (!active && emptyAfterRun && !autoUi.hint) return null;
+  autoUi.display = currentAutoDisplay(nowMs());
+  return {
+    active,
+    status: autoUi.status,
+    confidence: autoUi.confidence,
+    display: autoUi.display,
+    points: autoUi.points,
+    live: active ? autoUi.display : null,
+    hint: autoUi.hint,
+  };
+}
+
+function renderAll() {
+  lastState = engine.getState();
+  ui.render(lastState, settings, autoView());
+}
 
 const els = {
   tapZone: document.getElementById('tap-zone'),
@@ -74,6 +148,10 @@ const els = {
   metroPlay: document.getElementById('metro-play'),
   metroVolume: document.getElementById('metro-volume'),
   metroMute: document.getElementById('metro-mute'),
+  autoToggle: document.getElementById('auto-toggle'),
+  autoChip: document.getElementById('auto-chip'),
+  autoVia: document.getElementById('auto-via'),
+  autoIosNote: document.getElementById('auto-ios-note'),
 };
 
 // Latest engine snapshot, kept for redraws that happen without a
@@ -102,12 +180,8 @@ function eventClockMs(event) {
   return performance.now();
 }
 
-function renderAll() {
-  lastState = engine.getState();
-  ui.render(lastState, settings);
-}
-
 function handleTap(now) {
+  lastTapMs = now;
   engine.tap(now);
   renderAll();
   // A first live BPM exists from the second tap on — until then there is
@@ -117,6 +191,11 @@ function handleTap(now) {
 
 function handleReset() {
   engine.reset();
+  lastTapMs = null;
+  // Auto graph points are history of the same transient kind as series —
+  // a reset clears them too. The MIC is untouched: auto keeps listening.
+  autoUi.points = [];
+  autoUi.lastPointMs = 0;
   renderAll();
 }
 
@@ -334,6 +413,20 @@ function stopMetronome() {
 
 async function startMetronome() {
   metroRoll.reset();
+  // Auto → Metronome (spec): starting the click consumes the CURRENT auto
+  // tempo (captured + rounded before the mic drops) and ALWAYS stops auto
+  // — the click would dominate the analysis, and the mic must be off
+  // while the metronome plays. No auto value → nothing changes here.
+  const autoNow = autoEngine.isRunning() ? currentAutoDisplay(nowMs()) : null;
+  if (autoEngine.isRunning()) {
+    autoEngine.stop();
+    autoUi.status = 'off';
+    autoPulseUntil = 0;
+    updateAutoUi();
+  }
+  if (autoNow != null) {
+    applyMetroBpm(clampBpm(autoNow.bpm)); // same rounding as a tap tempo
+  }
   const state = await metronome.start();
   if (state !== 'running') {
     // Autoplay policy or Silent-mode block: keep everything visible but
@@ -420,6 +513,118 @@ els.metroMute.addEventListener('click', () => {
   els.metroMute.textContent = muted ? '🔇 Muted' : '🔇 Mute';
 });
 
+/* ---------- Auto (microphone) tempo: handlers ----------
+   One toggle. The mic opens ONLY when auto is on and is released
+   COMPLETELY when it turns off (tracks stopped + context closed inside
+   the engine). Auto survives mode switches; only metronome START stops
+   it — and the user always restarts it explicitly (never automatic). */
+
+function isAppleTouchOs() {
+  // iPhone/iPod via the UA; iPadOS 13+ reports the desktop Mac UA but
+  // exposes multi-touch — the classic detection pair.
+  return /iP(hone|od|ad)/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+const AUTO_CHIP_LABELS = {
+  off: 'Auto off',
+  listening: 'Listening…',
+  settling: 'Stabilising…',
+  locked: 'Locked',
+};
+
+/** Mirror autoUi/autoEngine into the bar's button, chip and notes. */
+function updateAutoUi() {
+  const running = autoEngine.isRunning();
+  els.autoToggle.textContent = running ? '🎤 Stop auto' : '🎤 Auto';
+  els.autoToggle.setAttribute('aria-pressed', String(running));
+
+  const chip = autoUi.status === 'off' && !running ? 'Auto off'
+    : `${AUTO_CHIP_LABELS[autoUi.status] ?? autoUi.status}` +
+      (autoUi.confidence != null ? ` · ${Math.round(autoUi.confidence * 100)} %` : '');
+  els.autoChip.textContent = chip;
+  els.autoChip.classList.remove('auto-off', 'auto-listening', 'auto-settling', 'auto-locked');
+  els.autoChip.classList.add(`auto-${running ? autoUi.status : 'off'}`);
+
+  // Discreet marker when the tap tempo steered the shown value.
+  const viaLabel = running ? autoUi.display?.label : null;
+  els.autoVia.hidden = !viaLabel;
+  if (viaLabel) els.autoVia.textContent = viaLabel;
+
+  // Known-issue note: iOS/iPadOS only, only while the mic is actually on.
+  els.autoIosNote.hidden = !(running && isAppleTouchOs());
+}
+
+async function toggleAuto() {
+  els.autoToggle.blur(); // pedal arrows must never land on a focused button
+  if (autoEngine.isStarting()) return; // a start is in flight — wait it out
+  if (autoEngine.isRunning()) {
+    autoEngine.stop();
+    autoUi.status = 'off';
+    autoUi.hint = null;
+    autoPulseUntil = 0;
+  } else {
+    // A fresh run starts with fresh data — points, hints and any stale
+    // reading from the previous run (series never persist either).
+    autoUi.points = [];
+    autoUi.lastPointMs = 0;
+    autoUi.hint = null;
+    autoUi.reading = null;
+    autoUi.confidence = null;
+    autoUi.status = 'listening';
+    refreshAutoDisplay();
+    const result = await autoEngine.start(); // mic opens inside this gesture
+    if (!result.ok) autoUi.status = 'off';
+  }
+  updateAutoUi();
+  renderAll();
+}
+
+/** Recompute the shown auto value + graph live point, then repaint. */
+function refreshAutoDisplay() {
+  autoUi.display = currentAutoDisplay(nowMs());
+}
+
+autoEngine.on('reading', (reading) => {
+  autoUi.reading = reading;
+  autoUi.confidence = reading.confidence;
+  // A reading is proof the mic hears something — the weak hint is obsolete.
+  if (autoUi.hint?.kind === 'weak') autoUi.hint = null;
+  refreshAutoDisplay();
+  // Commit a graph point at most every AUTO_POINT_GAP_MS; between commits
+  // the live point (drawn while running) tracks the current value.
+  const now = nowMs();
+  if (autoUi.display && now - autoUi.lastPointMs >= AUTO_POINT_GAP_MS) {
+    autoUi.lastPointMs = now;
+    autoUi.points.push({ bpm: autoUi.display.bpm, viaTap: autoUi.display.viaTap });
+    if (autoUi.points.length > AUTO_POINT_MAX) autoUi.points.shift();
+  }
+  autoPulseUntil = now + AUTO_PULSE_MS;
+  renderAll();
+  ensurePulseLoop();
+});
+
+autoEngine.on('status', ({ status }) => {
+  autoUi.status = status === 'stopped' ? 'off' : status;
+  renderAll();
+  updateAutoUi();
+});
+
+autoEngine.on('locked', () => {
+  renderAll(); // the lock is a status change users should see reflected
+});
+
+autoEngine.on('error', ({ kind, fatal, message }) => {
+  if (fatal) autoUi.status = 'off';
+  const tone = kind === 'weak' ? 'yellow' : 'red';
+  autoUi.hint = { kind, tone, text: message };
+  updateAutoUi();
+  renderAll();
+});
+
+els.autoToggle.addEventListener('click', toggleAuto);
+
+
 /* ---------- Mode tabs ---------- */
 
 els.modeTabTap.addEventListener('click', () => {
@@ -495,22 +700,49 @@ setInterval(() => {
   if (currentMode === 'metronome' && metroRoll.tick(nowMs())) {
     updateMetroBpmDisplay(); // roll expired → back to the applied BPM
   }
+  pollAutoDisplayDrift();
 }, 200);
 
+/**
+ * Auto display may decay WITHOUT any event: tap guidance expires with the
+ * series-timeout window ("fresh" taps go stale) and the confidence lives
+ * between readings. The 200 ms poll re-renders only when the SHOWN value
+ actually changed — no render churn at rest.
+ */
+function pollAutoDisplayDrift() {
+  if (!autoEngine.isRunning()) return;
+  const before = autoUi.display;
+  refreshAutoDisplay();
+  const after = autoUi.display;
+  if (after?.bpm !== before?.bpm || after?.viaTap !== before?.viaTap) renderAll();
+}
+
 /* ---------- Provisional-point pulse ----------
-   While a series is in progress, its point on the graph pulses. Only the
-   canvases are redrawn here (cheap) — the DOM list/text is NOT touched at
-   60 fps. The loop is self-stopping: at rest, zero frames are animated. */
+   While a series is in progress, its point on the graph pulses. Auto
+   (mic) readings pulse the same way: each reading re-arms a short window
+   (autoPulseUntil), so the auto line's last point animates while readings
+   flow and the anim can coast to a stop ~1.4 s after the last one — the
+   app still animates zero frames at rest. Only the canvases are redrawn
+   here (cheap) — the DOM list/text is NOT touched at 60 fps. */
 let pulseRafId = null;
+let autoPulseUntil = 0;
+let pulseHadTapping = false;
 
 function pulseLoop() {
+  const now = nowMs();
   const state = engine.getState();
-  ui.drawGraphs(state, settings, nowMs());
-  if (state.phase === 'tapping') {
+  ui.drawGraphs(state, settings, now, autoView());
+  const tapping = state.phase === 'tapping';
+  const autoPulsing = autoEngine.isRunning() && now < autoPulseUntil;
+  if (tapping || autoPulsing) {
+    pulseHadTapping = tapping;
     pulseRafId = requestAnimationFrame(pulseLoop);
   } else {
     pulseRafId = null;
-    renderAll(); // one final repaint: the point turned solid on lock
+    if (pulseHadTapping) {
+      pulseHadTapping = false;
+      renderAll(); // one final repaint: the point turned solid on lock
+    }
   }
 }
 
@@ -699,7 +931,7 @@ els.immersiveExit.addEventListener('click', () => {
    canvases catches rotation, iPad split view and the collapsing mobile
    address bar (dvh). */
 const resizeObserver = new ResizeObserver(() => {
-  ui.drawGraphs(lastState, settings, 0);
+  ui.drawGraphs(lastState, settings, 0, autoView());
 });
 resizeObserver.observe(els.graph);
 resizeObserver.observe(ui.canvases.large);

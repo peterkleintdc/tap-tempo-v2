@@ -64,9 +64,12 @@ export function initUi() {
 
   /**
    * Render one full frame from an engine state snapshot.
-   * Cheap enough to call on every tap, tick and setting change.
+   * Cheap enough to call on every tap, tick, auto reading and setting
+   * change. `auto` (see main.js autoView()) shows the microphone tempo in
+   * the big number whenever auto is ACTIVE and the user is not mid-tap —
+   * taps stay the priority display (they are how you steer/verify auto).
    */
-  function render(state, settings) {
+  function render(state, settings, auto = null) {
     const last = state.lastSeries;
     const thresholds = {
       greenThreshold: settings.greenThreshold,
@@ -77,6 +80,8 @@ export function initUi() {
     // While tapping a comparison series we rate the LIVE deviation (the
     // engine rounds it exactly like the display) so the color reacts as
     // you tap; when locked we rate the frozen series BPM.
+    // While the auto display is up there is nothing to rate: the zone
+    // stays neutral (the tap verdicts still own it the moment you tap).
     let dev = null;
     if (state.referenceBpm != null) {
       if (state.phase === 'tapping') {
@@ -88,7 +93,7 @@ export function initUi() {
     const rating = dev == null ? null : rateDeviation(Math.abs(dev), thresholds);
 
     // ---- Big number: live while tapping, otherwise the locked series BPM.
-    const bpmText =
+    let bpmText =
       state.phase === 'tapping'
         ? state.liveBpm != null
           ? String(Math.round(state.liveBpm))
@@ -124,6 +129,33 @@ export function initUi() {
       deviationText = devString(dev);
     }
 
+    // ---- Auto (mic) takes over the stage lines while active and not mid-tap.
+    // Hints (permission denied, weak signal) survive a stopped engine —
+    // they explain WHY it stopped. While tapping, taps always win the stage.
+    if (auto && (auto.active || auto.hint) && state.phase !== 'tapping') {
+      const STATUS_TEXT = {
+        listening: 'Listening…',
+        settling: 'Stabilising…',
+        locked: 'Locked',
+        off: 'Stopped',
+      };
+      statusText = `Auto (mic): ${auto.active ? STATUS_TEXT[auto.status] ?? auto.status : STATUS_TEXT.off}`;
+      if (auto.display) bpmText = String(auto.display.bpm);
+      if (auto.hint) {
+        deviationText = auto.hint.text;
+        deviationRating = auto.hint.tone === 'yellow' ? 'yellow' : auto.hint.tone === 'red' ? 'red' : null;
+      } else if (auto.display?.viaTap) {
+        deviationText = auto.display.label; // e.g. "½ via tap" (also shown in the auto bar)
+        deviationRating = null;
+      } else if (auto.confidence != null) {
+        deviationText = `Confidence: ${Math.round(auto.confidence * 100)} %`;
+        deviationRating = null;
+      } else {
+        deviationText = 'Confidence: — (outside 90–180 BPM)';
+        deviationRating = null;
+      }
+    }
+
     els.status.textContent = statusText;
     els.reference.textContent = state.referenceBpm != null ? `Ref: ${state.referenceBpm} BPM` : '';
     els.bpm.textContent = bpmText;
@@ -133,9 +165,8 @@ export function initUi() {
     els.arrow.textContent = arrowFor(dev);
     els.arrow.hidden = dev == null || dev === 0;
     setExclusiveClass(els.arrow, TEXT_CLASSES, rating ? `text-${rating}` : '');
-
+    setExclusiveClass(els.deviation, TEXT_CLASSES, deviationRating ? `text-${deviationRating}` : '');
     setExclusiveClass(els.tapZone, BG_CLASSES, rating ? `bg-${rating}` : '');
-    setExclusiveClass(els.deviation, TEXT_CLASSES, rating ? `text-${rating}` : '');
 
     // ---- Series list, newest first (the row you care about is the last
     // thing you tapped, so it goes on top).
@@ -178,7 +209,7 @@ export function initUi() {
       lastSeriesCount = state.series.length;
     }
 
-    drawGraphs(state, settings);
+    drawGraphs(state, settings, 0, auto);
   }
 
   /**
@@ -188,8 +219,9 @@ export function initUi() {
    * @param {object} state engine state snapshot
    * @param {{ greenThreshold: number, yellowThreshold: number }} settings
    * @param {number} [now] monotonic ms — advances the provisional pulse
+   * @param {object|null} [auto] auto (mic) graph layer, see drawGraph()
    */
-  function drawGraphs(state, settings, now = 0) {
+  function drawGraphs(state, settings, now = 0, auto = null) {
     const live =
       state.phase === 'tapping' && state.liveBpm != null
         ? { bpm: Math.round(state.liveBpm), deviation: state.liveDeviation }
@@ -198,10 +230,10 @@ export function initUi() {
       greenThreshold: settings.greenThreshold,
       yellowThreshold: settings.yellowThreshold,
     };
-    drawGraph(els.graph, state.series, thresholds, live, now);
+    drawGraph(els.graph, state.series, thresholds, live, now, auto);
     // Enlarged view: keep updating live while it is open, never otherwise.
     if (els.graphDialog.open) {
-      drawGraph(els.graphLarge, state.series, thresholds, live, now);
+      drawGraph(els.graphLarge, state.series, thresholds, live, now, auto);
     }
   }
 

@@ -5,6 +5,56 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/); the
 project uses [SemVer](https://semver.org/). Series/measurement data is
 intentionally never persisted; only Settings are.
 
+## [0.4.0] — 2026-12-19
+
+### Added
+
+- **Auto (mic) tempo** in the main app, integrated with tapping and the
+  metronome (branch `auto-integration`, built on the validated
+  `auto-bpm-test` setup):
+  - **`js/autoBpm.js`** — the ONLY module that knows the analysis library
+    (realtime-bpm-analyzer**@6.3.1 pinned** from jsDelivr, same mode-A/B
+    setup: `liveInput`, echoCancellation/noiseSuppression/autoGainControl
+    off, AudioContext created+resumed inside the gesture, mic never
+    routed to the destination). Small contract for a future native
+    engine: `start()` / `stop()` / `isRunning()` + `reading` (bpm,
+    bpmExact, confidence, candidates), `locked`, `status`
+    (listening/settling/locked/off) and `error` (understandable English
+    per kind: permission, no mic, mic busy, CDN, insecure context, weak
+    signal) events. `stop()` releases the mic completely (all tracks
+    stopped + context closed).
+  - **Auto bar** under the header (both modes + immersive, outside all
+    tap/swipe surfaces): 🎤 **Auto / Stop auto** toggle, status chip with
+    confidence in %, discreet **“½ via tap”**-style chip, and on
+    iOS/iPadOS a note that auto may read a few percent high (known
+    WebKit issue).
+  - **Tap guides the shown value**: fresh taps (the same series-timeout
+    window) steer the displayed auto tempo to the nearest of the
+    library's candidates AND the derived ×½ / ×2 / ×⅔ / ×1½ values
+    (auto hears 120, you tap ~60 → shows 60, “½ via tap”). Without
+    fresh taps the library's main value shows unchanged.
+  - **Auto → metronome**: Left Arrow (or ▶) while stopped preloads the
+    metronome with the current auto tempo (same rounding/clamping as a
+    tap tempo); no auto value → previous behavior. **Any metronome start
+    stops auto** and releases the mic; auto never restarts itself.
+  - **Graph**: auto readings as their own blue line (hollow = tap-guided
+    choices) in the same plot as tap series, with a color legend in the
+    history bar; live/pulsing last point and the enlarged dialog behave
+    exactly like the tap line. Green/yellow/red tap verdicts and the
+    settings thresholds unchanged.
+- **Pure + tested**: `pickAutoBpm()` (candidate/derived-multiple choice,
+  label ratios, tie keeps the library's value) and `freshTapBpm()` in
+  `js/mode.js`; 9 new tests (64 total).
+
+### Changed
+
+- README: Auto BPM section, pedal table (Left Arrow start now mentions
+  the auto tempo), test-page section notes it validated the app's setup.
+- AGENTS.md: autoBpm module, auto data-flow, mic/CDN conventions.
+- `js/graph.js` `drawGraph()` takes an optional auto layer; `js/ui.js`
+  `render()`/`drawGraphs()` take an optional auto snapshot (tap-only
+  path unchanged when absent).
+
 ## [0.3.0] — 2026-12-18
 
 ### Added

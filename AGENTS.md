@@ -18,9 +18,9 @@ styles.css            dark high-contrast theme; mobile-first + landscape media q
 js/
   main.js             entry point: ALL side effects (listeners, lock timer,
                       pulse + beat rAF loops, graph dialog, immersive mode,
-                      metronome wiring, wake lock, settings dialog).
-                      Nothing here is unit-tested; keep it thin — it should
-                      only route input and render.
+                      metronome wiring, auto (mic) wiring, wake lock,
+                      settings dialog). Nothing here is unit-tested; keep it
+                      thin — it should only route input and render.
   tempo.js            PURE core of Tap mode: BPM math, outlier rejection,
                       series state machine (incl. setReference() for the
                       metronome handoff). NO DOM access, ever. Timestamps
@@ -28,7 +28,20 @@ js/
   mode.js             PURE metronome-domain logic: clampBpm (30–200),
                       metronomeBpmOnSwitch (pure handoff halves),
                       createTempoTapRoll (tap-to-set, reuses computeBpm,
-                      applies from 3rd tap, expires after 3 s).
+                      applies from 3rd tap, expires after 3 s), plus the
+                      auto display selection: pickAutoBpm (nearest of
+                      candidates + ×½/×2/×⅔/×1½ when a fresh tap exists)
+                      and freshTapBpm (tap freshness = series timeout).
+  autoBpm.js          Auto (mic) engine — the ONLY module that knows the
+                      analysis library (realtime-bpm-analyzer, PINNED
+                      6.3.1 via jsDelivr CDN; loaded in a user gesture;
+                      liveInput + EC/NS/AGC off; mic → analyzer.input,
+                      NEVER to the destination; stop() stops every track
+                      and closes the context). Contract: start()/stop()/
+                      isRunning() + reading/locked/status/error events.
+                      Browser-only (no tests); swappable for a native
+                      engine in Android/iOS shells without touching
+                      callers.
   beat-clock.js       PURE scheduler math for the metronome: beat indices/
                       times over a virtual audio clock. Committed beats
                       never move; setBpm affects spacing from the beat
@@ -54,8 +67,9 @@ js/
                       the module import-safe under Node).
   graph.js            <canvas> drawing for BOTH canvases (in-page +
                       enlarged dialog), size-aware (fonts/dots scale with
-                      canvas height), draws the provisional live point.
-                      No libraries.
+                      canvas height), draws the provisional live point,
+                      plus the auto (mic) layer as its own blue second
+                      line (hollow = tap-guided choice). No libraries.
   settings.js         the ONLY localStorage user; TWO versioned keys
                       (tempo settings + metronome settings) with their own
                       strict parse/clamp functions (storage is untrusted
@@ -64,8 +78,9 @@ js/
 tests/
   harness.js          shared micro test harness (test/assert/report)
   tempo.test.js       Tap-mode pure-function suite
-  metronome.test.js   Metronome pure-function suite (handoff, beat-clock,
-                      roll, settings parsing)
+  metronome.test.js   Metronome + auto-selection pure-function suite
+                      (handoff, beat-clock, roll, settings parsing,
+                      pickAutoBpm/freshTapBpm)
   runner.js / tests.html   browser runner importing both suites
 tools/
   gen-icons.mjs       regenerates icons/*.png (pure Node, no deps) — the
@@ -86,6 +101,15 @@ METRONOME MODE
   metronome scheduler (25 ms setTimeout, 0.12-2 s lookahead on the AUDIO clock)
       └─ schedules oscillator clicks + pushes pending beats
   beat rAF loop (playing only) ─→ metronome.takeDueBeats() ─→ visuals.show(beat) + dot highlight
+
+AUTO (MIC) MODE
+  🎤 auto toggle ─→ autoBpm.start()  [gesture: library import + mic + AudioContext]
+      └─ engine events: reading/locked/status/error ─→ main.js autoUi store
+  tap mode taps ─→ lastTapMs ─┐
+  autoBpm reading  ───────────┼─→ pickAutoBpm/freshTapBpm (mode.js, pure) ─→ autoView()
+  200 ms poll (guidance expiry) ┘        └─→ ui.render/drawGraphs (auto snapshot)
+  metronome START ─→ captures current auto display, clampBpm → metronome, autoBpm.stop() (mic drops)
+  auto graph points ─→ drawGraph() auto layer (blue; hollow = tap-guided) — memory only
 ```
 
 ## Conventions
@@ -209,6 +233,21 @@ METRONOME MODE
 - **Background tabs throttle setTimeout to ≥1 s**: the metronome
   scheduler widens its lookahead to 2 s while `document.hidden` — keep
   that guard, or the beat drops out when the screen switches away.
+- **Auto (mic) engine rules — loaded-bearing, proven on the test page**:
+  keep `realtime-bpm-analyzer` PINNED to 6.3.1 (custom tempoRange nulls
+  the calibrated confidence — library defaults, 90–180, on purpose);
+  keep `liveInput` active; keep echoCancellation/noiseSuppression/
+  autoGainControl OFF (voice mode destroys drum transients); never
+  `source.connect(destination)` (feedback); the mic opens ONLY inside
+  the Auto press, and stop/start always teardown+rebuild (the
+  analyzer's `stop()` is final). The rest of the app must stay ignorant
+  of the library — everything routes through `js/autoBpm.js`'s small
+  event contract, so a native engine can drop in per-platform later.
+- **Auto display choices are pure and tested**: the tap-guided value and
+  its "½ via tap" labels come from `pickAutoBpm`/`freshTapBpm` in
+  mode.js — do NOT reimplement that math in main.js or autoBpm.js.
+  Metronome start stops auto and captures its value FIRST (the mic is
+  off while the click plays); auto NEVER restarts on its own.
 
 ## Metronome mode (implemented in 0.3.0) — how it fits together
 
