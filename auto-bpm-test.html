@@ -234,6 +234,16 @@
     .tap-button:active { background: #2f3741; }
     .tap-hint { color: var(--muted); font-size: 12px; margin: 8px 0; }
 
+    .rec-results {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin: 10px 0;
+    }
+    .rec-results h2 { margin-bottom: 4px; }
+    .rec-results .bpm { font-size: clamp(40px, 11vw, 84px); }
+    .rec-results .candidates { margin: 8px 0 0; }
+
     .controls { display: flex; gap: 10px; margin: 16px 0 12px; }
     .controls-tight { margin: 10px 0 4px; }
     .btn {
@@ -346,6 +356,10 @@
         <span class="diag-k">Tonperiod</span>
         <span id="diag-tone" class="mono">—</span>
       </div>
+      <div class="diag-row">
+        <span class="diag-k">process()-s</span>
+        <span id="diag-process" class="mono">—</span>
+      </div>
       <p class="small muted">Alla fyra rader är × verklig tid (performance.now — kontrollerad mot systemklockan i loggen). Alla ≈ 1,00 är rätt. Klockkvot/Analysens ljudtid ≈ 0,95 = 5 % av ljudet når analysen i för långsam takt → BPM läses ~5 % för högt. Tonperioden testas med click.html:s 1000 Hz-ton: ~1000 Hz = rätt, ~1050 Hz = källan framförs för snabbt (t.ex. telefonens klocka) — byt källa och mät igen.</p>
       <div class="diag-row">
         <span class="diag-k">AudioContext</span>
@@ -436,8 +450,9 @@
         <option value="D">D — AudioContext.sampleRate = 48000</option>
         <option value="E">E — kick-klocka: BPM ur kick-tidsstämplar (performance.now + medianfönster)</option>
         <option value="F">F — skalad: bibliotekets BPM × uppmätt klockkvot</option>
+        <option value="R">R — spela in 30 s + offline-analys (Via egen knapp, se R-kortet)</option>
       </select>
-      <p class="small muted">Läget gäller nästa Start (byt inte under pågående session). Kör ett läge i taget, Stoppa mellan varje. E och F kör samma uppsättning som A — de byter bara vilken BPM som är primär (avvikelse/klassificering räknas på den). Kick- och skalad-BPM mäts i alla lägen. Kalibrera mot exakta klick/ton: <a href="./click.html">click.html</a> på en annan enhet.</p>
+      <p class="small muted">Läget gäller nästa Start (byt inte under pågående session). Kör ett läge i taget, Stoppa mellan varje. E och F kör samma uppsättning som A — de byter bara vilken BPM som är primär (avvikelse/klassificering räknas på den). Kick- och skalad-BPM mäts i alla lägen; R-cardet är oberoende av Starta lyssning. Kalibrera mot exakta klick/ton: <a href="./click.html">click.html</a> på en annan enhet.</p>
     </section>
 
     <section class="card" id="tone-card">
@@ -457,6 +472,36 @@
         <div><dt>Kvot</dt><dd id="tone-quota">—</dd></div>
       </dl>
       <p class="small muted mono" id="tone-meta">sampleRate: — · fft: — · mätningar: 0</p>
+    </section>
+
+    <section class="card" id="rec-card">
+      <h2>Läge R: Spela in och analysera</h2>
+      <p class="small muted">Spelar in 30 s rå mikrofon (samma inställningar som läge A) via en egen AudioWorklet som <em>bara</em> samlar samplingar — ingen analys under inspelningen. Därefter räknas mottagna samplingar och process()-anrop mot verklig tid (performance.now), och inspelningen analyseras offline med bibliotekets analyzeFullBuffer. Stoppa lyssning/tontest först — en mikrofon, en ägare.</p>
+      <div class="controls controls-tight">
+        <button id="rec-button" class="btn btn-primary" type="button">● Spela in 30 s</button>
+        <button id="rec-abort" class="btn" type="button" hidden>Avbryt</button>
+      </div>
+      <dl class="stats">
+        <div><dt>Mottagna sampel</dt><dd id="rec-samples">—</dd></div>
+        <div><dt>Förväntat (rate × tid)</dt><dd id="rec-expected">—</dd></div>
+        <div><dt>Kvot</dt><dd id="rec-quotient">—</dd></div>
+      </dl>
+      <dl class="stats">
+        <div><dt>process()-anrop</dt><dd id="rec-calls">—</dd></div>
+        <div><dt>Förväntat anrop</dt><dd id="rec-calls-exp">—</dd></div>
+        <div><dt>Anrop/s</dt><dd id="rec-calls-rate">—</dd></div>
+      </dl>
+      <div class="rec-results">
+        <h2>R-resultat (offline-analys)</h2>
+        <div id="rec-bpm" class="bpm bpm-sm">—</div>
+        <div id="rec-conf" class="muted small">Kör en inspelning först.</div>
+        <ul id="rec-candidates" class="candidates"><li class="muted">—</li></ul>
+      </div>
+      <p class="small muted" id="rec-status">Vilande — inget inspelat än.</p>
+      <div class="controls controls-tight">
+        <button id="rec-play" class="btn" type="button" disabled>▶ Spela upp inspelningen</button>
+        <button id="rec-wav" class="btn" type="button" disabled>⬇ Ladda ner som WAV (48 kHz mono)</button>
+      </div>
     </section>
 
     <div class="controls">

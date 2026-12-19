@@ -97,12 +97,14 @@ class SampleCounter extends AudioWorkletProcessor {
   constructor() {
     super();
     this.batch = 0;
+    this.batchCalls = 0;
     this.zc = 0;
     this.amp = 0;
     this.prev = 0;
     this.hasPrev = false;
   }
   process(inputs) {
+    this.batchCalls++;
     const channel = inputs[0] && inputs[0][0];
     if (channel && channel.length) {
       this.batch += channel.length;
@@ -115,8 +117,9 @@ class SampleCounter extends AudioWorkletProcessor {
         this.hasPrev = true;
       }
       if (this.batch >= sampleRate) {
-        this.port.postMessage({ n: this.batch, zc: this.zc, amp: this.amp });
+        this.port.postMessage({ n: this.batch, calls: this.batchCalls, zc: this.zc, amp: this.amp });
         this.batch = 0;
+        this.batchCalls = 0;
         this.zc = 0;
         this.amp = 0;
       }
@@ -129,6 +132,59 @@ registerProcessor('sample-counter', SampleCounter);
 // Created once at module load; added to each new AudioContext.
 const counterModuleUrl = URL.createObjectURL(
   new Blob([SAMPLE_COUNTER_WORKLET], { type: 'application/javascript' }));
+
+/**
+ * Mode R recorder: collects RAW samples and nothing else — no analysis, no
+ * reporting during the capture. The main thread asks for 'start'/'finish';
+ * 'finish' assembles one big Float32Array and TRANSFERS it back together
+ * with the process()-call count, so the main thread can judge delivery
+ * completeness (frames vs wall time) and scheduler regularity (calls vs
+ * sampleRate/128 per second) over the exact captured span.
+ */
+const RAW_RECORDER_WORKLET = `
+class RawRecorder extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.chunks = [];
+    this.frames = 0;
+    this.calls = 0;
+    this.collecting = false;
+    this.port.onmessage = (e) => {
+      if (e.data === 'start') {
+        this.chunks = [];
+        this.frames = 0;
+        this.calls = 0;
+        this.collecting = true;
+      } else if (e.data === 'finish') {
+        this.collecting = false;
+        const out = new Float32Array(this.frames);
+        let offset = 0;
+        for (let i = 0; i < this.chunks.length; i++) {
+          out.set(this.chunks[i], offset);
+          offset += this.chunks[i].length;
+        }
+        this.port.postMessage(
+          { frames: out.length, calls: this.calls, samples: out },
+          [out.buffer]);
+        this.chunks = [];
+      }
+    };
+  }
+  process(inputs) {
+    this.calls++;
+    const channel = inputs[0] && inputs[0][0];
+    if (this.collecting && channel && channel.length) {
+      // Copy: the worklet reuses its input arrays between calls.
+      this.chunks.push(new Float32Array(channel));
+      this.frames += channel.length;
+    }
+    return true; // output left unconnected — the node stays alive regardless
+  }
+}
+registerProcessor('raw-recorder', RawRecorder);
+`;
+const recorderModuleUrl = URL.createObjectURL(
+  new Blob([RAW_RECORDER_WORKLET], { type: 'application/javascript' }));
 
 const CSV_COLUMNS = [
   'timestamp', 'session', 'mode',
@@ -160,6 +216,21 @@ const ui = {
   diagLatency: $('diag-latency'),
   diagGraph: $('diag-graph'),
   diagUa: $('diag-ua'),
+  diagProcess: $('diag-process'),
+  recButton: $('rec-button'),
+  recAbort: $('rec-abort'),
+  recSamples: $('rec-samples'),
+  recExpected: $('rec-expected'),
+  recQuotient: $('rec-quotient'),
+  recCalls: $('rec-calls'),
+  recCallsExp: $('rec-calls-exp'),
+  recCallsRate: $('rec-calls-rate'),
+  recStatus: $('rec-status'),
+  recBpm: $('rec-bpm'),
+  recConf: $('rec-conf'),
+  recCandidates: $('rec-candidates'),
+  recPlay: $('rec-play'),
+  recWav: $('rec-wav'),
   progressBar: $('progress-bar'),
   elapsed: $('elapsed'),
   tFirst: $('t-first'),
@@ -223,7 +294,7 @@ const state = {
   // Tid-kedjan: alla länkar i ljudets tidsberäkning, var och en × verklig tid.
   chain: { ctxAnchor: null, ctxAnchorPerf: null, ctxRatio: null,
            audioBase: null, audioBasePerf: null, maxTo: 0,
-           audioRatio: null, toneEma: null },
+           audioRatio: null, toneEma: null, procRate: null },
   startedAt: 0,   // performance.now() at session start
   firstReading: 0, // ms offset of the first reading (0 = none yet)
   firstLock: 0,   // ms offset of the first lock (0 = none yet)
@@ -367,7 +438,7 @@ function renderScaledCard() {
 
 /** Accent the card that is the current mode's primary BPM source. */
 function renderBpmCards() {
-  ui.cardAuto.classList.toggle('primary', ['A', 'B', 'C', 'D'].includes(state.mode));
+  ui.cardAuto.classList.toggle('primary', ['A', 'B', 'C', 'D', 'R'].includes(state.mode));
   ui.cardKick.classList.toggle('primary', state.mode === 'E');
   ui.cardScaled.classList.toggle('primary', state.mode === 'F');
 }
@@ -467,6 +538,14 @@ function noteBatch(batch) {
       ? batch.n / (ctxRate * dtMs / 1000)
       : clock.quotient * 0.6 + (batch.n / (ctxRate * dtMs / 1000)) * 0.4;
   }
+  // process()-call rate: the scheduler regularity number (375/s expected at
+  // 48 kHz — dropout bursts show up here as dips below the expectation).
+  if (typeof batch.calls === 'number' && dtMs > 0) {
+    const rate = batch.calls / (dtMs / 1000);
+    state.chain.procRate = state.chain.procRate == null
+      ? rate
+      : state.chain.procRate * 0.5 + rate * 0.5;
+  }
   // Tone-period measurement: zero crossings of the delivered samples over the
   // batch's REAL time span. A 1000 Hz source must read ~1000; ~1050 means the
   // audio reaches us 5 % compressed in wall time (or the source is off).
@@ -547,6 +626,15 @@ function updateChainRender() {
   ui.diagTone.textContent = chain.toneEma == null
     ? '— (spela en konstant ton från click.html)'
     : `${Math.round(chain.toneEma)} Hz mätt (facit: 1000 Hz)`;
+  // process()-anrop per sekund: 375 förväntas vid 48 kHz (quantum 128).
+  if (state.diagnosis && state.clock.workletOk) {
+    const expected = Math.round(state.diagnosis.ctxRate / 128);
+    ui.diagProcess.textContent = chain.procRate == null
+      ? `mäter… (förväntat ≈ ${expected}/s)`
+      : `${chain.procRate.toFixed(1)}/s (förväntat ≈ ${expected}/s vid ${state.diagnosis.ctxRate} Hz)`;
+  } else {
+    ui.diagProcess.textContent = '—';
+  }
 }
 
 /* ---------------------------------------------------------------- diagnosis */
@@ -618,6 +706,7 @@ function resetSessionDisplay() {
   ui.diagCtxtime.textContent = '—';
   ui.diagAudiotime.textContent = '—';
   ui.diagTone.textContent = '—';
+  ui.diagProcess.textContent = '—';
   ui.kickBpm.textContent = '—';
   ui.kickSub.textContent = 'kick-tidsstämplar · median av 12 intervall';
   ui.scaledBpm.textContent = '—';
@@ -813,6 +902,10 @@ async function startListening() {
     showMessage('Stoppa tontesten först — den håller mikrofonen öppen i en egen session.');
     return;
   }
+  if (recState.phase === 'recording' || recState.phase === 'analyzing') {
+    showMessage('En R-inspelning pågår — avbryt eller vänta tills den är klar.');
+    return;
+  }
   state.settingUp = true;
   setUiRunning(true);
   hideMessage();
@@ -1000,7 +1093,7 @@ async function startListening() {
                     workletOk: state.clock.workletOk };
     state.chain = { ctxAnchor: null, ctxAnchorPerf: null, ctxRatio: null,
                     audioBase: null, audioBasePerf: null, maxTo: 0,
-                    audioRatio: null, toneEma: null };
+                    audioRatio: null, toneEma: null, procRate: null };
     renderDiagnosis();
     resetSessionDisplay();
     renderStatus();
@@ -1200,6 +1293,14 @@ function teardownTone() {
 
 async function startToneMeasure() {
   if (toneState.running || toneState.settingUp) return;
+  if (state.running) {
+    showMessage('Stoppa lyssnings-sessionen först — en mikrofon, en ägare.', 'info');
+    return;
+  }
+  if (recState.phase === 'recording' || recState.phase === 'analyzing') {
+    showMessage('En R-inspelning pågår — avbryt eller vänta tills den är klar.');
+    return;
+  }
   toneState.settingUp = true;
   ui.toneMeasure.disabled = true;
   hideMessage();
@@ -1242,6 +1343,279 @@ function stopToneMeasure() {
 
 ui.toneMeasure.addEventListener('click', () => { ui.toneMeasure.blur(); startToneMeasure(); });
 ui.toneStop.addEventListener('click', () => { ui.toneStop.blur(); stopToneMeasure(); });
+
+/* ------------------------------------------------------- läge R: spela in */
+
+/**
+ * Mode R: capture 30 s of RAW mic audio in an own AudioWorklet, then judge
+ * delivery off-line: received frames vs wall time (dropout quotient) and
+ * process() calls vs sampleRate/128 per second (scheduler regularity).
+ * analyzeFullBuffer runs AFTER the capture, so the recording shows the tempo
+ * that IS in the data — if R says 120 while live says 126 at the same
+ * material, the problem is the realtime path, not the audio.
+ */
+const recState = {
+  phase: 'idle', // idle | prep | recording | analyzing | done
+  ctx: null,
+  stream: null,
+  wallStart: 0,
+  frames: 0,
+  calls: 0,
+  sampleRate: null,
+  buffer: null,
+  playCtx: null,
+  playSrc: null,
+  finishTimer: null,
+  countdown: null,
+};
+
+function recSetUi(phase) {
+  const busy = phase === 'recording' || phase === 'analyzing' || phase === 'prep';
+  ui.recButton.disabled = busy;
+  ui.recAbort.hidden = phase !== 'recording';
+  const ready = phase === 'done' && recState.buffer != null;
+  ui.recPlay.disabled = !ready;
+  ui.recWav.disabled = !ready;
+}
+
+/** Release mic + capture context at once; nothing else depends on them. */
+function teardownRecordingNodes() {
+  if (recState.countdown != null) { clearInterval(recState.countdown); recState.countdown = null; }
+  if (recState.finishTimer != null) { clearTimeout(recState.finishTimer); recState.finishTimer = null; }
+  recState.stream?.getTracks().forEach((track) => track.stop());
+  void recState.ctx?.close().catch(() => {});
+  recState.ctx = null;
+  recState.stream = null;
+}
+
+async function startRecording() {
+  if (['prep', 'recording', 'analyzing'].includes(recState.phase)) return;
+  if (state.running) { showMessage('Stoppa lyssnings-sessionen först — en mikrofon, en ägare.'); return; }
+  if (toneState.running) { showMessage('Stoppa tontesten först — en mikrofon, en ägare.'); return; }
+  recState.phase = 'prep';
+  recSetUi('recording');
+  hideMessage();
+  ui.recStatus.textContent = 'Öppnar mikrofonen…';
+  try {
+    // Same constraints as mode A — that is the point of mode R.
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Mikrofon-API:t finns inte här — kräver HTTPS (GitHub Pages) eller localhost.');
+    }
+    recState.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+    const ctx = new AudioContext();
+    recState.ctx = ctx;
+    await ctx.resume();
+    await ctx.audioWorklet.addModule(recorderModuleUrl);
+    const node = new AudioWorkletNode(ctx, 'raw-recorder', { outputChannelCount: [1] });
+    const source = ctx.createMediaStreamSource(recState.stream);
+    source.connect(node);
+    node.port.onmessage = (event) => onRecorderResult(event.data);
+    node.port.postMessage('start');
+    recState.wallStart = performance.now();
+    recState.sampleRate = ctx.sampleRate;
+    recState.phase = 'recording';
+    ui.recStatus.textContent = 'Spelar in… 0 s av 30.';
+    recState.countdown = setInterval(() => {
+      const s = Math.min(30, Math.floor((performance.now() - recState.wallStart) / 1000));
+      ui.recStatus.textContent = `Spelar in… ${s} s av 30.`;
+    }, 500);
+    recState.finishTimer = setTimeout(() => { node.port.postMessage('finish'); }, 30000);
+  } catch (err) {
+    teardownRecordingNodes();
+    recState.phase = 'idle';
+    recSetUi('idle');
+    ui.recStatus.textContent = 'Inget inspelat.';
+    showMessage(describeSetupError(err));
+  }
+}
+
+function abortRecording() {
+  if (recState.phase !== 'recording') return;
+  teardownRecordingNodes();
+  recState.phase = 'idle';
+  recSetUi('idle');
+  ui.recBpm.textContent = '—';
+  ui.recConf.textContent = 'Inspelningen avbröts — inget sparades.';
+  ui.recStatus.textContent = 'Avbruten — mikrofonen är släppt.';
+}
+
+function renderRecResult(reading) {
+  if (!reading || reading.bpm == null) {
+    ui.recBpm.textContent = '—';
+    ui.recConf.textContent = 'analyzeFullBuffer hittade ingen tempo i inspelningen.';
+    ui.recCandidates.replaceChildren();
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = '—';
+    ui.recCandidates.appendChild(li);
+    return;
+  }
+  ui.recBpm.textContent = String(reading.bpm);
+  ui.recConf.textContent =
+    `bpmExact: ${reading.bpmExact == null ? '—' : Number(reading.bpmExact).toFixed(2)} · ` +
+    `säkerhet: ${reading.confidence == null ? '—' : Math.round(reading.confidence * 100) + ' %'}` +
+    (reading.engine ? ` · ${reading.engine}` : '');
+  ui.recCandidates.replaceChildren();
+  const candidates = reading.candidates ?? [];
+  if (candidates.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = '—';
+    ui.recCandidates.appendChild(li);
+  } else {
+    for (const candidate of candidates) {
+      const li = document.createElement('li');
+      const relation = RELATION_LABELS[candidate.relation] ?? candidate.relation;
+      li.textContent = `${candidate.bpm} `;
+      const rel = document.createElement('span');
+      rel.className = 'rel';
+      rel.textContent = relation;
+      li.appendChild(rel);
+      ui.recCandidates.appendChild(li);
+    }
+  }
+}
+
+async function onRecorderResult(msg) {
+  recState.wallEnd = performance.now();
+  recState.frames = msg.frames;
+  recState.calls = msg.calls;
+  const durationS = (recState.wallEnd - recState.wallStart) / 1000;
+  const expected = recState.sampleRate * durationS;
+  const quotient = expected > 0 ? msg.frames / expected : null;
+  const callsExpected = (recState.sampleRate / 128) * durationS;
+
+  // The mic is no longer needed the moment the raw data is in.
+  teardownRecordingNodes();
+
+  const fmt = (v) => Math.round(v).toLocaleString('sv-SE');
+  ui.recSamples.textContent = fmt(msg.frames);
+  ui.recExpected.textContent =
+    `${fmt(expected)} (${recState.sampleRate} Hz × ${durationS.toFixed(2)} s)`;
+  ui.recQuotient.textContent = quotient == null ? '—' : quotient.toFixed(3);
+  ui.recCalls.textContent = fmt(msg.calls);
+  ui.recCallsExp.textContent =
+    `${fmt(callsExpected)} (${durationS.toFixed(2)} s × ${recState.sampleRate}/128)`;
+  ui.recCallsRate.textContent = `${(msg.calls / durationS).toFixed(1)}/s`;
+
+  if (msg.frames === 0) {
+    recState.phase = 'idle';
+    recSetUi('idle');
+    ui.recStatus.textContent = 'Inget inspelades — mikrofonen levererade inga samplingar.';
+    return;
+  }
+
+  recState.phase = 'analyzing';
+  recSetUi('analyzing');
+  ui.recStatus.textContent = 'Analyserar offline med analyzeFullBuffer…';
+  try {
+    const buffer = new AudioBuffer({
+      numberOfChannels: 1,
+      length: msg.frames,
+      sampleRate: recState.sampleRate,
+    });
+    buffer.copyToChannel(msg.samples, 0);
+    recState.buffer = buffer;
+    const { analyzeFullBuffer } = await loadLibrary();
+    const reading = await analyzeFullBuffer(buffer);
+    renderRecResult(reading);
+    recState.phase = 'done';
+    recSetUi('done');
+    ui.recStatus.textContent =
+      `Klar — ${fmt(msg.frames)} samplingar på ${durationS.toFixed(2)} s (kvot ${quotient.toFixed(3)}).` +
+      (quotient != null && quotient < 0.98 ? ' KVOTEN VISAR TAPP — jämför med live-lägets klockkvot.' : '');
+  } catch (err) {
+    recState.phase = 'idle';
+    recSetUi('idle');
+    ui.recStatus.textContent = `Analysen misslyckades: ${err instanceof Error ? err.message : err}`;
+  }
+}
+
+function toggleRecordPlayback() {
+  if (!recState.buffer) return;
+  if (recState.playSrc) {
+    try { recState.playSrc.onended = null; recState.playSrc.stop(); } catch { /* gone */ }
+    recState.playSrc = null;
+    ui.recPlay.textContent = '▶ Spela upp inspelningen';
+    return;
+  }
+  if (!recState.playCtx) recState.playCtx = new AudioContext();
+  void recState.playCtx.resume().catch(() => {});
+  const src = recState.playCtx.createBufferSource();
+  src.buffer = recState.buffer;
+  src.connect(recState.playCtx.destination);
+  src.onended = () => {
+    recState.playSrc = null;
+    ui.recPlay.textContent = '▶ Spela upp inspelningen';
+  };
+  recState.playSrc = src;
+  src.start();
+  ui.recPlay.textContent = '■ Stoppa uppspelning';
+}
+
+/** PCM16 mono WAV writer. */
+function encodeWav16(buffer) {
+  const frames = buffer.length;
+  const channel = buffer.getChannelData(0);
+  const bytes = 44 + frames * 2;
+  const view = new DataView(new ArrayBuffer(bytes));
+  const writeStr = (o, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, bytes - 8, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);        // PCM chunk size
+  view.setUint16(20, 1, true);         // PCM
+  view.setUint16(22, 1, true);         // mono
+  view.setUint32(24, buffer.sampleRate, true);
+  view.setUint32(28, buffer.sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true);         // block align
+  view.setUint16(34, 16, true);        // bits
+  writeStr(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  let o = 44;
+  for (let i = 0; i < frames; i++, o += 2) {
+    const v = Math.max(-1, Math.min(1, channel[i]));
+    view.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7FFF, true);
+  }
+  return new Blob([view.buffer], { type: 'audio/wav' });
+}
+
+async function downloadRecordingWav() {
+  if (!recState.buffer) return;
+  ui.recWav.disabled = true;
+  try {
+    // WAV 48 kHz mono per spec — resample when the context ran another rate.
+    let out = recState.buffer;
+    if (out.sampleRate !== 48000) {
+      const octx = new OfflineAudioContext(1, Math.ceil(out.duration * 48000), 48000);
+      const src = octx.createBufferSource();
+      src.buffer = out;
+      src.connect(octx.destination);
+      src.start();
+      out = await octx.startRendering();
+    }
+    const url = URL.createObjectURL(encodeWav16(out));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `auto-bpm-inspelning-48k-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.wav`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } finally {
+    recSetUi(recState.phase);
+  }
+}
+
+ui.recButton.addEventListener('click', () => { ui.recButton.blur(); startRecording(); });
+ui.recAbort.addEventListener('click', () => { ui.recAbort.blur(); abortRecording(); });
+ui.recPlay.addEventListener('click', () => { ui.recPlay.blur(); toggleRecordPlayback(); });
+ui.recWav.addEventListener('click', () => { ui.recWav.blur(); downloadRecordingWav(); });
 
 // Static page facts: which browser reports itself (iPad WebKit diagnosis).
 ui.diagUa.textContent = navigator.userAgent;
