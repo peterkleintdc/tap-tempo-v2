@@ -77,8 +77,41 @@ const RELATION_LABELS = {
   other: 'annan',
 };
 
+/**
+ * AudioWorklet that counts delivered mic samples. Runs as a PARALLEL tap on
+ * the source: it never feeds the analyzer, it only measures. This is the
+ * instrument behind the "klockkvot" diagnosis row (received samples vs
+ * real time, per performance.now) — the iPad hypothesis says a plain
+ * AnalyserNode tap can starve, but an active worklet is scheduled every
+ * quantum, so the count is trustworthy.
+ */
+const SAMPLE_COUNTER_WORKLET = `
+class SampleCounter extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.batch = 0;
+  }
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (channel && channel.length) {
+      this.batch += channel.length;
+      if (this.batch >= sampleRate) {
+        this.port.postMessage(this.batch);
+        this.batch = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('sample-counter', SampleCounter);
+`;
+// Created once at module load; added to each new AudioContext.
+const counterModuleUrl = URL.createObjectURL(
+  new Blob([SAMPLE_COUNTER_WORKLET], { type: 'application/javascript' }));
+
 const CSV_COLUMNS = [
-  'timestamp', 'session', 'elapsed_s', 'status', 'reason',
+  'timestamp', 'session', 'mode', 'ctx_rate', 'track_rate',
+  'elapsed_s', 'status', 'reason',
   'bpm', 'bpm_exact', 'confidence', 'candidates', 'kicks_5s',
   'ref_bpm', 'dev_bpm', 'classification',
   'tap_bpm', 'tap_vs_auto', 'note',
@@ -88,8 +121,16 @@ const $ = (id) => document.getElementById(id);
 
 const ui = {
   statusChip: $('status-chip'),
+  modeChip: $('mode-chip'),
   statusReason: $('status-reason'),
   engineName: $('engine-name'),
+  modeSelect: $('mode-select'),
+  diagMode: $('diag-mode'),
+  diagClock: $('diag-clock'),
+  diagCtx: $('diag-ctx'),
+  diagTrack: $('diag-track'),
+  diagLiveInput: $('diag-liveinput'),
+  diagUa: $('diag-ua'),
   progressBar: $('progress-bar'),
   elapsed: $('elapsed'),
   tFirst: $('t-first'),
@@ -129,6 +170,11 @@ const state = {
   kicks: [],           // audio-clock contextTimes of kicks in the current window
   lastKickStrength: null,
   readingTimes: [],    // performance.now() stamps, for the readings/s rate
+  mode: 'A',
+  // Filled at start: { mode, ctxRate, trackRate, trackSettings, liveInput, sampleRateOptionApplied }
+  diagnosis: null,
+  clock: { startPerf: null, lastPost: null, totalSamples: 0,
+           quotient: null, quotientTotal: null, workletOk: false },
   startedAt: 0,   // performance.now() at session start
   firstReading: 0, // ms offset of the first reading (0 = none yet)
   firstLock: 0,   // ms offset of the first lock (0 = none yet)
@@ -308,6 +354,68 @@ function renderActivity() {
   ui.activityValue.textContent = bits.join(' · ');
 }
 
+/* --------------------------------------------------------- clock quotient */
+
+/** Sample-counter worklet → main thread: n samples of mic audio delivered. */
+function noteSamples(n) {
+  const clock = state.clock;
+  if (typeof n !== 'number' || n <= 0) return;
+  const now = performance.now();
+  if (clock.startPerf == null) clock.startPerf = now;
+  clock.totalSamples += n;
+  // Per-batch instantaneous quotient: the batch of n samples took exactly
+  // (now − lastPost) of wall time. Smoothing this (not a fixed window)
+  // avoids window-alignment jumps, since batches are ~1 s of audio each.
+  const dtMs = clock.lastPost == null ? null : now - clock.lastPost;
+  clock.lastPost = now;
+  const ctxRate = state.diagnosis?.ctxRate;
+  if (ctxRate && dtMs > 0) {
+    const instant = n / (ctxRate * dtMs / 1000);
+    clock.quotient = clock.quotient == null ? instant : clock.quotient * 0.6 + instant * 0.4;
+  }
+}
+
+/**
+ * Klockkvot = delivered samples / (ctx sampleRate × real time). Two numbers:
+ * the total since first delivery (smooth, the verdict number) and the
+ * smoothed recent value (reacts to change within a few seconds). ~1.00 is
+ * right; ~0.95 means 5 % of the audio never reached the graph — exactly the
+ * "app reads too fast" failure mode the iPad shows.
+ */
+function updateClockRender() {
+  const clock = state.clock;
+  const ctxRate = state.diagnosis?.ctxRate;
+  if (!ctxRate || clock.totalSamples === 0) return; // no audio counted yet → keep '—'
+  const now = performance.now();
+  const totalSecs = Math.max(0.2, (now - clock.startPerf) / 1000);
+  clock.quotientTotal = clock.totalSamples / (ctxRate * totalSecs);
+  const win = clock.quotient == null ? '—' : clock.quotient.toFixed(3);
+  ui.diagClock.textContent = `${clock.quotientTotal.toFixed(3)} totalt · ${win} senaste s`;
+}
+
+/* ---------------------------------------------------------------- diagnosis */
+
+function renderDiagnosis() {
+  const d = state.diagnosis;
+  if (!d) return;
+  ui.diagMode.textContent =
+    `läge ${d.mode}${d.mode === 'B' ? ' (identiskt med A — liveInput är redan aktiv)' : ''}` +
+    (d.mode === 'C' && !d.sampleRateOptionApplied ? ' — C:s sampleRate kunde inte sättas, körde default' : '') +
+    (d.mode === 'D' && !d.sampleRateOptionApplied ? ' — 48000 kunde inte sättas, körde default' : '');
+  ui.diagCtx.textContent = `${d.ctxRate} Hz` +
+    (d.sampleRateOptionApplied ? '' : ' (browserns default)');
+  const s = d.trackSettings || {};
+  const fmt = (v) => (v == null ? '—' : String(v));
+  ui.diagTrack.textContent =
+    `sampleRate=${fmt(s.sampleRate)} Hz · sampleSize=${fmt(s.sampleSize)} · ch=${fmt(s.channelCount)} · ` +
+    `EC=${fmt(s.echoCancellation)} · NS=${fmt(s.noiseSuppression)} · AGC=${fmt(s.autoGainControl)}` +
+    (d.sampleRateOptionApplied === false && d.trackRate == null ? ' · getSettings gav ingen sampleRate' : '');
+  ui.diagLiveInput.textContent = 'ja — createRealtimeBpmAnalyzer(ctx, { liveInput: track })';
+  if (!state.clock.workletOk) {
+    ui.diagClock.textContent = 'ej tillgänglig (sample-räknarens worklet kunde inte startas)';
+  }
+}
+
 function showMessage(text, kind = 'error') {
   ui.message.textContent = text;
   ui.message.className = `message ${kind === 'info' ? 'info' : ''}`.trim();
@@ -322,6 +430,8 @@ function hideMessage() {
 function setUiRunning(running) {
   ui.startButton.disabled = running || state.settingUp;
   ui.stopButton.disabled = !running;
+  // Modes apply only at start; a mid-run change would mislead the log.
+  ui.modeSelect.disabled = running || state.settingUp;
   ui.startButton.textContent = state.settingUp ? 'Startar…' : '▶ Starta lyssning';
 }
 
@@ -340,6 +450,7 @@ function resetSessionDisplay() {
   ui.progressBar.style.width = '0%';
   ui.activityBar.style.width = '0%';
   ui.activityValue.textContent = '—';
+  ui.diagClock.textContent = '—';
 }
 
 /* ------------------------------------------------------------------- log */
@@ -426,6 +537,9 @@ function logReading(reading) {
   appendLogRow({
     timestamp: new Date().toISOString(),
     session: state.session,
+    mode: state.mode,
+    ctx_rate: state.diagnosis?.ctxRate ?? '',
+    track_rate: state.diagnosis?.trackRate ?? '',
     elapsed_s: elapsedS,
     status: state.status,
     reason: state.reason,
@@ -520,15 +634,13 @@ async function startListening() {
       throw new Error('Kunde inte hämta BPM-biblioteket från CDN (jsDelivr). Kontrollera internetanslutningen och ladda om sidan.');
     }
 
-    // 2. AudioContext inside the click, resumed from suspended (iOS/Chrome).
+    // 2. The mic, with all "voice mode" processing explicitly off. The mic
+    //    comes FIRST now: mode C needs track.getSettings().sampleRate to
+    //    configure the AudioContext, and per the library docs awaiting
+    //    inside the click chain is fine as long as the click started it.
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Mikrofon-API:t finns inte här — kräver HTTPS (GitHub Pages) eller localhost.');
     }
-    const audioContext = new AudioContext();
-    state.audioContext = audioContext;
-    await audioContext.resume();
-
-    // 3. The mic, with all "voice mode" processing explicitly off.
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: false,
@@ -538,11 +650,39 @@ async function startListening() {
     });
     state.stream = stream;
     const [track] = stream.getAudioTracks();
+    const trackSettings = (track.getSettings && track.getSettings()) || {};
 
-    // 4. The analyzer. Options stay at LIBRARY DEFAULTS on purpose:
-    //    tempogram engine over 90–180 BPM. A custom tempoRange would null
-    //    out confidence (calibrated only on the default range) — that would
-    //    remove a variable this experiment is meant to observe.
+    // 3. AudioContext per the selected test mode, inside the same click.
+    //    A/B use the browser default context; C pins it to the mic track's
+    //    reported rate; D pins 48 kHz. If the platform refuses the
+    //    sampleRate option, we fall back to the default and SAY so — the
+    //    diagnosis panel must never silently lie about what it measured.
+    state.mode = ui.modeSelect.value;
+    let ctxOptions;
+    if (state.mode === 'C') {
+      ctxOptions = trackSettings.sampleRate ? { sampleRate: trackSettings.sampleRate } : undefined;
+    } else if (state.mode === 'D') {
+      ctxOptions = { sampleRate: 48000 };
+    }
+    let audioContext;
+    let sampleRateOptionApplied = false;
+    try {
+      audioContext = new AudioContext(ctxOptions ?? undefined);
+      sampleRateOptionApplied = ctxOptions?.sampleRate != null;
+    } catch {
+      // e.g. NotSupportedError for a rate the platform won't take.
+      audioContext = new AudioContext();
+      sampleRateOptionApplied = false;
+    }
+    state.audioContext = audioContext;
+    await audioContext.resume();
+
+    // 4. The analyzer. Almost all options stay at LIBRARY DEFAULTS on
+    //    purpose (tempogram engine over 90–180 BPM — a custom tempoRange
+    //    would null out the calibrated confidence). liveInput is ALWAYS
+    //    passed: per the docs it makes the analyzer follow the mic track's
+    //    clock, so dropped audio doesn't inflate the tempo; mode B exists
+    //    only as an on-device control that A really has it active.
     const analyzer = await createRealtimeBpmAnalyzer(audioContext, { liveInput: track });
     state.analyzer = analyzer;
 
@@ -550,7 +690,20 @@ async function startListening() {
     const source = audioContext.createMediaStreamSource(stream);
     source.connect(analyzer.input);
 
-    // 6. Events.
+    // 6. Sample counter — parallel tap for the klockkvot diagnosis.
+    //    addModule may fail on ancient worklet-lacking browsers: degrade to
+    //    a dash in the diagnosis row instead of killing the experiment.
+    try {
+      await audioContext.audioWorklet.addModule(counterModuleUrl);
+      const counter = new AudioWorkletNode(audioContext, 'sample-counter');
+      source.connect(counter);
+      counter.port.onmessage = (event) => noteSamples(event.data);
+      state.clock.workletOk = true;
+    } catch {
+      state.clock.workletOk = false;
+    }
+
+    // 7. Events.
     analyzer.on('reading', (reading) => {
       if (state.firstReading === 0) state.firstReading = performance.now() - state.startedAt;
       state.reading = reading;
@@ -589,7 +742,7 @@ async function startListening() {
       showMessage(`Analysfel (${name}): ${message}`, 'info');
     });
 
-    // 7. Session bookkeeping.
+    // 8. Session bookkeeping.
     state.session += 1;
     state.running = true;
     state.startedAt = performance.now();
@@ -602,14 +755,27 @@ async function startListening() {
     state.kicks = [];
     state.lastKickStrength = null;
     state.readingTimes = [];
+    state.diagnosis = {
+      mode: state.mode,
+      ctxRate: audioContext.sampleRate,
+      trackRate: trackSettings.sampleRate ?? null,
+      trackSettings,
+      liveInput: true,
+      sampleRateOptionApplied,
+    };
+    state.clock = { startPerf: null, lastPost: null, totalSamples: 0,
+                    quotient: null, quotientTotal: null,
+                    workletOk: state.clock.workletOk };
+    renderDiagnosis();
     resetSessionDisplay();
     renderStatus();
     state.timer = setInterval(() => {
       renderElapsed();
       renderActivity();
+      updateClockRender();
       maybeWeakSignalHint();
     }, 100);
-    showMessage(`Session #${state.session} igång — mikrofonen är öppen.`, 'info');
+    showMessage(`Session #${state.session} igång (läge ${state.mode}) — mikrofonen är öppen.`, 'info');
   } catch (err) {
     // Whatever was half-opened must not leak: mic tracks, context, analyzer.
     state.status = '—';
@@ -639,10 +805,23 @@ function registerTap(now) {
   renderTap();
 }
 
+/** Keep the active mode chip + diagnosis row in sync with the select. */
+function renderModeChip() {
+  const mode = ui.modeSelect.disabled ? state.mode : ui.modeSelect.value;
+  ui.modeChip.textContent = `Läge ${mode}`;
+  if (!state.running && !state.settingUp) {
+    ui.diagMode.textContent =
+      `läge ${mode} valt — gäller nästa Start` +
+      (mode === 'B' ? ' (identiskt med A: liveInput är alltid aktiv)' : '');
+  }
+}
+
 /* ------------------------------------------------------------------ wiring */
 
 ui.startButton.addEventListener('click', () => { ui.startButton.blur(); startListening(); });
 ui.stopButton.addEventListener('click', () => { ui.stopButton.blur(); stopListening(); });
+
+ui.modeSelect.addEventListener('change', renderModeChip);
 
 ui.tapButton.addEventListener('pointerdown', (event) => {
   // pointerdown, not click: the tap needs the earliest timestamp we can get.
@@ -687,3 +866,7 @@ ui.logClear.addEventListener('click', () => {
 loadLibrary().catch(() => {
   // Silent: the Start handler reports it properly when actually used.
 });
+
+// Static page facts: which browser reports itself (iPad WebKit diagnosis).
+ui.diagUa.textContent = navigator.userAgent;
+renderModeChip();

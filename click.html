@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <!-- Standalone calibration source for the auto-BPM experiment: plays EXACT
+       120.0 BPM clicks scheduled on the AudioContext clock, so the analyzer
+       page can be judged against a known reference instead of YouTube. -->
+  <meta name="robots" content="noindex" />
+  <title>Klickkälla — 120 BPM exakt</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d1117; --panel: #161b22; --border: #30363d;
+      --text: #f0f6fc; --muted: #8d96a0; --green: #2ea043;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      padding: 16px clamp(10px, 3vw, 24px) calc(env(safe-area-inset-bottom, 0px) + 24px);
+      max-width: 560px; margin-inline: auto;
+    }
+    a { color: #58a6ff; }
+    header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+    header h1 { font-size: 20px; margin: 0; }
+    .about { color: var(--muted); font-size: 13px; }
+    .big {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 18px 14px; text-align: center;
+      font-size: clamp(40px, 10vw, 72px); font-weight: 800;
+      font-variant-numeric: tabular-nums; margin-bottom: 12px;
+      transition: border-color 0.1s;
+    }
+    .big.playing { border-color: var(--green); }
+    .run {
+      width: 100%; min-height: 68px;
+      background: var(--green); border: 1px solid var(--green);
+      color: #fff; border-radius: 12px; font-size: 20px; font-weight: 700;
+      cursor: pointer; touch-action: manipulation;
+      user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+    }
+    .run.stop { background: #6e2223; border-color: #a33; }
+    .vol { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
+    .vol input { width: 100%; }
+    .status { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+    .fine { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="./auto-bpm-test.html">← Auto-BPM-test</a>
+    <h1>Klickkälla</h1>
+  </header>
+
+  <p class="about">
+    Spelar exakta klick var 500:e millisekund = <strong>120,0 BPM</strong>, schemalagda på
+    ljudklockan (inte setTimeout-tider). Öppna den här sidan på en <em>annan</em> enhet
+    (t.ex. telefonen), håll den nära iPadens mikrofon och låt auto-BPM-sidan analysera:
+    facit är exakt 120 och därmed ett rent iPad-diagnosvärde.
+  </p>
+
+  <div id="big" class="big">120,0 BPM</div>
+
+  <button id="toggle" class="run" type="button">▶ Starta klick</button>
+
+  <div class="vol">
+    <label for="vol">🔊</label>
+    <input id="vol" type="range" min="0" max="100" value="80" aria-label="Volym" />
+  </div>
+
+  <p id="status" class="status">Stoppad. Höj volymen ordentligt — telefonhögtalare är svaga för rumsmätning.</p>
+  <p class="fine">Klicken är 1,2 kHz-sinusburstar (60 ms) med mjuk in-/utslöping, schemalagda med AudioContext-klockan: tidsfelet i schemaläggningen är under 1 ms, långt under det som spelar roll vid BPM-mätning.</p>
+
+  <script type="module">
+    const ui = {
+      toggle: document.getElementById('toggle'),
+      vol: document.getElementById('vol'),
+      status: document.getElementById('status'),
+      big: document.getElementById('big'),
+    };
+
+    const INTERVAL_S = 0.5;    // 120.0 BPM exactly
+    const LOOKAHEAD_S = 0.6;   // schedule this far ahead of ctx.currentTime
+    const TICK_MS = 100;       // scheduler wake-up
+
+    let ctx = null;
+    let masterGain = null;
+    let timer = null;
+    let nextTime = 0;
+    let clicks = 0;
+
+    const vol = () => Number(ui.vol.value) / 100;
+
+    // Each click: short sine burst with gain envelopes — Web Audio schedules
+    // sample-exact, so the reference is as exact as the hardware allows.
+    function scheduleClick(t) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 1200;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol()), t + 0.005);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+      osc.connect(env).connect(masterGain);
+      osc.start(t);
+      osc.stop(t + 0.08);
+    }
+
+    function schedulerTick() {
+      while (nextTime < ctx.currentTime + LOOKAHEAD_S) {
+        scheduleClick(nextTime);
+        nextTime += INTERVAL_S;
+        clicks += 1;
+        if (clicks % 4 === 0) {
+          ui.status.textContent = `Spelar — ${clicks} klick — 500 ms intervall (120,0 BPM exakt).`;
+        }
+      }
+    }
+
+    async function start() {
+      // Context + clicks start inside this click handler (autoplay policy).
+      ctx = new AudioContext();
+      await ctx.resume();
+      masterGain = ctx.createGain();
+      masterGain.gain.value = vol();
+      masterGain.connect(ctx.destination);
+      nextTime = ctx.currentTime + 0.15;
+      clicks = 0;
+      schedulerTick();
+      timer = setInterval(schedulerTick, TICK_MS);
+      ui.toggle.textContent = '■ Stoppa klick';
+      ui.toggle.classList.add('stop');
+      ui.big.classList.add('playing');
+      ui.status.textContent = 'Spelar — började just, 500 ms intervall (120,0 BPM exakt).';
+    }
+
+    function stop() {
+      if (timer != null) { clearInterval(timer); timer = null; }
+      // Disconnect kills every already-scheduled click instantly.
+      if (masterGain) { masterGain.disconnect(); masterGain = null; }
+      if (ctx) { void ctx.close().catch(() => {}); ctx = null; }
+      ui.toggle.textContent = '▶ Starta klick';
+      ui.toggle.classList.remove('stop');
+      ui.big.classList.remove('playing');
+      ui.status.textContent = `Stoppad. (Senaste omgången: ${clicks} klick.)`;
+    }
+
+    ui.toggle.addEventListener('click', async () => {
+      ui.toggle.blur();
+      if (ctx) { stop(); return; }
+      try {
+        await start();
+      } catch (err) {
+        ui.status.textContent = `Kunde inte starta ljudet: ${err instanceof Error ? err.message : err}. Ljud kräver att sidan körs via HTTPS/localhost.`;
+      }
+    });
+
+    ui.vol.addEventListener('input', () => {
+      if (masterGain && ctx) {
+        masterGain.gain.setTargetAtTime(vol(), ctx.currentTime, 0.02);
+      }
+    });
+  </script>
+</body>
+</html>

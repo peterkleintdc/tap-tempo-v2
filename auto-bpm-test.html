@@ -119,7 +119,34 @@
     }
     .level-wrap { flex: 1; height: 8px; background: #21262d; border-radius: 4px; overflow: hidden; }
     #activity-bar { height: 100%; width: 0%; background: var(--green); transition: width 0.25s linear; }
-    #level-value { min-width: 6ch; text-align: right; }
+    #activity-value { min-width: 6ch; text-align: right; }
+
+    /* Diagnosis panel: key/value rows, monospace values. */
+    .diag-row {
+      display: flex;
+      gap: 10px;
+      padding: 3px 0;
+      font-size: 13px;
+      align-items: baseline;
+    }
+    .diag-k {
+      color: var(--muted);
+      min-width: 11ch;
+      flex-shrink: 0;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-size: 11px;
+    }
+    .diag-row .mono { overflow-wrap: anywhere; }
+    select {
+      background: #0d1117;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 16px;
+      width: 100%;
+    }
 
     /* The two big BPM cards side by side, stacked on narrow screens. */
     .bpm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -275,6 +302,7 @@
     <section class="card">
       <div class="status-row">
         <span id="status-chip" class="chip" aria-live="polite">—</span>
+        <span id="mode-chip" class="chip">Läge A</span>
         <span id="status-reason" class="muted"></span>
         <span id="engine-name" class="muted mono small"></span>
       </div>
@@ -288,6 +316,35 @@
         <span class="muted">Aktivitet</span>
         <div class="level-wrap" aria-hidden="true"><div id="activity-bar"></div></div>
         <span id="activity-value" class="mono muted">—</span>
+      </div>
+    </section>
+
+    <section class="card" id="diagnosis">
+      <h2>Diagnos</h2>
+      <div class="diag-row">
+        <span class="diag-k">Läge</span>
+        <span id="diag-mode" class="mono">— (välj nedan, gäller vid Start)</span>
+      </div>
+      <div class="diag-row">
+        <span class="diag-k">Klockkvot</span>
+        <span id="diag-clock" class="mono">—</span>
+      </div>
+      <p class="small muted">Klockkvot = mottagna ljudsamplingar / (AudioContext.sampleRate × verklig tid). ≈1,00 är rätt; ≈0,95 betyder att 5 % av ljudet tappas — dvs. 5 % kortare analysedtid och därmed ~5 % för högt BPM.</p>
+      <div class="diag-row">
+        <span class="diag-k">AudioContext</span>
+        <span id="diag-ctx" class="mono">—</span>
+      </div>
+      <div class="diag-row">
+        <span class="diag-k">Mikrofon</span>
+        <span id="diag-track" class="mono">— (öppna för settings)</span>
+      </div>
+      <div class="diag-row">
+        <span class="diag-k">liveInput</span>
+        <span id="diag-liveinput" class="mono">—</span>
+      </div>
+      <div class="diag-row">
+        <span class="diag-k">User agent</span>
+        <span id="diag-ua" class="mono small" ></span>
       </div>
     </section>
 
@@ -333,6 +390,17 @@
     <section class="card">
       <h2 id="note-label">Anteckning</h2>
       <input id="note" type="text" aria-labelledby="note-label" placeholder="t.ex. trummor + bas, nära trumset" maxlength="140" autocomplete="off" />
+    </section>
+
+    <section class="card">
+      <h2>Testläge</h2>
+      <select id="mode-select" aria-label="Testläge">
+        <option value="A">A — nuvarande: default AudioContext + liveInput</option>
+        <option value="B">B — liveInput (samma som A; A har alltid liveInput — kontroll)</option>
+        <option value="C">C — AudioContext.sampleRate = mikrofonens frekvens</option>
+        <option value="D">D — AudioContext.sampleRate = 48000</option>
+      </select>
+      <p class="small muted">Läget gäller nästa Start (byt inte under pågående session). Kör ett läge i taget, Stoppa mellan varje. Kalibrera mot exakta klick: kör <a href="./click.html">click.html</a> på en annan enhet (120,0 BPM facit) och låt iPaden analysera ljudet.</p>
     </section>
 
     <div class="controls">

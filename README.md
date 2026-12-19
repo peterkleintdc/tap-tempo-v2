@@ -240,6 +240,41 @@ The app itself does not use the library — this page exists to evaluate it.
    new numbered session; the log keeps rows across sessions.
 6. **⬇ Ladda ner CSV** saves every automatic reading seen so far.
 
+### Test modes and the diagnosis panel (iPad timing check)
+
+On iPadOS (Safari **and** Chrome = WebKit) the page read ~5 % too high while
+tap-BPM and Android were correct — the track-updated **Diagnos** panel exists
+to pin that down. It shows `audioContext.sampleRate`, the mic track's
+`getSettings()` (its `sampleRate` especially), the user agent, whether the
+analyzer was created with `liveInput`, and the **klockkvot**: counted mic
+samples ÷ (AudioContext.sampleRate × real time per `performance.now()`),
+refreshed every second. ≈1.00 means audio keeps up with real time; ≈0.95
+means 5 % of the audio is dropped — 5 % less analyzed time, i.e. ~5 % too
+high BPM. The counter is a small parallel AudioWorklet tap (never feeds the
+analyzer).
+
+`liveInput` IS always passed (`createRealtimeBpmAnalyzer(ctx, { liveInput:
+track })`) as the library docs prescribe — it makes the analyzer follow the
+mic track's own clock so dropped audio doesn't inflate the tempo. Test modes
+(choose before Start; logged per CSV row in `mode`):
+
+| mode | setup | what it answers |
+| --- | --- | --- |
+| **A** | browser-default AudioContext + liveInput (the normal setup) | baseline |
+| **B** | identical to A | control: confirms on-device that A really runs with liveInput |
+| **C** | AudioContext created with the mic track's reported sampleRate | removes WebKit resampling from the equation |
+| **D** | AudioContext created at 48000 | fixed-rate comparison |
+
+### Calibrating against exact clicks (`click.html`)
+
+Open **click.html** on a *second* device (phone), volume up, place it near
+the iPad's mic, press ▶: it plays 1.2 kHz clicks every 500 ms — **120.0 BPM
+exactly**, scheduled on the AudioContext clock (≈1 ms scheduling error).
+Analyze it with the test page in each mode: lectura well above 126 or a
+klockkvot under ~0.95 in mode A that heals in C/D is the iPad timing bug
+caught red-handed; 120 ±2 everywhere means the analyzer is fine and the
+earlier error came from room/YouTube material.
+
 ### The CSV file
 
 UTF-8 with BOM, header row, comma-separated (fields quoted when needed), one
@@ -249,6 +284,8 @@ row per automatic reading (≈ every 0.5 s while playing):
 | --- | --- |
 | `timestamp` | wall-clock ISO timestamp of the row |
 | `session` | run number since page load (increments on each Start) |
+| `mode` | test mode used (A–D, see above) |
+| `ctx_rate` / `track_rate` | AudioContext.sampleRate and the mic track's reported sampleRate, Hz |
 | `elapsed_s` | seconds since that session started |
 | `status` / `reason` | engine status (`listening`/`settling`/`locked`/`stopped`) and the transition reason (e.g. `audio-lost`, `tempo-changed`) |
 | `bpm` / `bpm_exact` | reported tempo (integer) and the unrounded value |
