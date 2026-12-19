@@ -91,9 +91,43 @@ test('tour script: only the final step skips the element highlight', () => {
 test('tour script: the interactive gates exist', () => {
   const gateIds = steps.map((s) => s.gate).filter(Boolean);
   // Tap 4×, series lock, second series, Reset, auto on, reading,
-  // tap-to-steer, pedal flip, navigate, start, stop→tap, back-to-Tap.
-  assert(gateIds.length >= 12, `expected at least 12 gated steps, got ${gateIds.length}`);
+  // tap-to-steer, pedal flip, navigate, start, stop→tap, return-to-Tap,
+  // compare-with-reference.
+  assert(gateIds.length >= 13, `expected at least 13 gated steps, got ${gateIds.length}`);
   assert(new Set(gateIds).size === gateIds.length, 'gate ids are unique');
+});
+
+test('tour script: the metronome + return chapters keep the page interactive', () => {
+  // Tabs, swipes, the BPM row and play/stop must stay tappable while
+  // those steps run: driver frees the overlay exactly when
+  // allowPageInteraction is set for the active step.
+  for (const step of steps) {
+    const interactive = step.chapter === 'metronome' || step.chapter === 'reference';
+    assert(Boolean(step.allowPageInteraction) === interactive,
+      `${step.id ?? 'final'} page interaction must be ${interactive}`);
+  }
+});
+
+test('tour script: chapter 4 walks return + reference comparison', () => {
+  const back = steps.find((s) => s.id === 'nav-back');
+  const compare = steps.find((s) => s.id === 'compare-reference');
+  assert(back.chapter === 'reference' && compare.chapter === 'reference');
+  assert(back.task.includes('Stop the metronome'), 'Step A asks to stop and return');
+  assert(back.gate === 'returnToTap');
+  assert(compare.task.toLowerCase().includes('faster or slower'),
+    'Step B asks for a drift measurement');
+  assert(compare.gate === 'compared');
+  // The final bubble closes the reference story:
+  const final = steps[steps.length - 1];
+  assert(final.description.includes('transfer tempo to and from the metronome'),
+    'the celebration mentions the metronome handoff');
+});
+
+test('tour script: 20 steps — chapter 4 gained one, the counter is dynamic', () => {
+  // Eight chapter-1 steps + four auto + five metronome + two reference
+  // + one final. The UI never hardcodes the number: progressText is
+  // "{{current}} of {{total}}", so "Step X of 20" updates itself.
+  assert(steps.length === 20, `expected 20 steps, got ${steps.length}`);
 });
 
 test('tour script: interactive steps carry a task + confirmation, explanatory steps none', () => {

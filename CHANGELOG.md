@@ -30,10 +30,13 @@ intentionally never persisted; only Settings are.
     start/stop) — green ✓ + confirmation, then the user presses Next
     themselves (no automatic transitions, no tour timers at all). Every
     step keeps Next/Back/Close with Next as the primary button,
-    "Step X of 19" progress and a discreet Skip-chapter link, so no step
-    can ever trap the user. The tour never starts the mic or the
-    metronome for the user and disables Driver's own arrow-key control
-    (the bound pedal keys must keep driving THE APP).
+    "Step X of 20" progress (total never hardcoded) and a discreet
+    Skip-chapter link, so no step can ever trap the user. The tour never
+    starts the mic or the metronome for the user and disables Driver's
+    own arrow-key control (the bound pedal keys must keep driving THE
+    APP). Metronome/return chapters free the whole page from the overlay
+    (per-step `allowPageInteraction`): tabs, swipes, BPM row, ▶/■ and
+    pedal targets stay tappable mid-tour.
   - **Data isolation**: pre-tour series / auto graph points / metronome
     tempo / pedal role are snapshotted and restored on every exit; the
     tour's own measurements are discarded; a user-initiated Reset all
@@ -64,11 +67,28 @@ intentionally never persisted; only Settings are.
   decorator wiped its children on every render. Custom buttons are now
   appended and deduplicated by a tag instead of ever touching the
   built-ins. The headless shim models the real ownership (built-in
-  buttons inside the container, click → advance) and a full 19-step
+  buttons inside the container, click → advance) and a full tour
   click-walk regression test now pins the contract: Next/Back rendered
   and functional on every step, Next works before and after a task
   completes, the ✓ survives walking away and back, the nav container
-  wraps on 320 px phones. (+3 tests, 115 total.)
+  wraps on 320 px phones.
+- **The metronome chapter blocked user navigation** (Android report: no
+  tab taps, no swipes reached the app). Driver dims every page element
+  except the highlighted one unless the step opt ins — the metronome and
+  return chapters now run with per-step `allowPageInteraction`, which
+  toggles `body.driver-page-interactive`: the overlay paths become
+  click-through and the whole page stays tappable (tabs, swipes, BPM
+  row, ▶/■, pedal targets), restored automatically on every step change
+  and on cleanup. "Step X of N" totals are derived, never hardcoded.
+- **Chapter 4 never demonstrated the reference handoff** — it is now
+  two interactive steps: *return to Tap* (stop the click; tab / swipe /
+  context pedal all carry the metronome BPM over as the reference — the
+  gate only accepts the app's real handoff result: mode Tap, click
+  stopped, reference present) and *compare with the reference* (a new
+  locked series with a deviation completes it; Ref:, measured BPM and
+  the ±deviation are the app's own displayed values — nothing
+  simulated). The final bubble now mentions the tempo transfer.
+  20 steps total (+3 tour scenarios, +3 pure — 122 tests green).
 
 ### Changed
 

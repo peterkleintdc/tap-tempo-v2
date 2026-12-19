@@ -39,11 +39,16 @@ The tour teaches the real workflow by doing, in four chapters:
    learn how tapping steers Auto to the double/half tempo, and switch the
    right pedal's TAP/AUTO role from the chip.
 3. **The metronome** — navigate there (the tour warps only the view, never
-   play state), type or tap a tempo, start the click, and rehearse the
+   play state — tabs, swipes and the view keys all stay live during the
+   chapter), type or tap a tempo, start the click, and rehearse the
    on-stage loop: right pedal stop → keep tapping → restart with the left
    pedal.
-4. **Back to Tap** — return to the tap view and see the metronome's tempo
-   come along as the **reference BPM**.
+4. **Back to Tap, with the reference** — return from the metronome (stop
+   it; the tab / swipe / context pedal all carry its BPM over as the
+   reference), then **tap a new tempo against that reference** and read
+   your drift in the deviation line. The app shows the reference (Ref:),
+   the measured BPM and the difference itself — the tour never invents
+   numbers.
 
 Interactive steps advance on the APP'S OWN events (a valid measurement, a
 locked series, an auto reading, view changes, metronome start/stop) — but
@@ -52,9 +57,17 @@ locked series, an auto reading, view changes, metronome start/stop) — but
 **Next** themself. Every step is built the same way — a short title, an
 explanation of the function, an explicit **"Your task: …"** line, a status
 row for interactive steps, and consistent **Back / Next / ✕ Close**
-buttons with **Next as the obvious way forward** ("Step X of 19" is
-always visible). Next works with or without a completed task and "Skip
-chapter" is a discreet text link, so no step can ever trap the user.
+buttons with **Next as the obvious way forward** ("Step X of 20" is
+always visible — the total is never hardcoded). Next works with or
+without a completed task and "Skip chapter" is a discreet text link, so
+no step can ever trap the user.
+
+![interactivity note] During the metronome and return chapters the tour
+frees the Driver.js overlay for the WHOLE page (`allowPageInteraction` —
+per step, restored automatically on every step change): tabs, swipes, the
+BPM row, ▶/■ and the pedals' on-screen targets all stay tappable while
+the dimmed overlay is still up. Other steps keep the focused overlay with
+only the highlighted element tappable.
 
 The first launch shows a welcome dialog: **Start** / **Not now** (returns
 next start) / **Don't show again**. The tour NEVER auto-shows again after

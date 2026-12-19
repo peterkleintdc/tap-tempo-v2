@@ -299,12 +299,16 @@ function makeController() {
     state,
     journal,
     reducedMotion: true,
-    getEngineState: () => ({
-      series: state.series.map((s) => ({ ...s })),
-      liveBpm: state.liveBpm,
-      referenceBpm: state.series[0]?.bpm ?? null,
-      phase: state.series.length > 0 ? 'locked' : 'idle',
-    }),
+    getEngineState: () => {
+      const last = state.series.length > 0 ? state.series[state.series.length - 1] : null;
+      return {
+        series: state.series.map((s) => ({ ...s })),
+        liveBpm: state.liveBpm,
+        referenceBpm: state.series[0]?.bpm ?? null,
+        lastSeries: last ? { ...last } : null,
+        phase: state.series.length > 0 ? 'locked' : 'idle',
+      };
+    },
     getAutoSnapshot: () => ({ running: state.autoRunning }),
     getCurrentMode: () => state.mode,
     isMetronomePlaying: () => state.metroPlaying,
@@ -389,6 +393,8 @@ const skipLink = () => {
   const popover = lastPopover();
   return popover?.footer?.children.find((el) => el.className === 'tt-tour-link') ?? null;
 };
+/** The final step index — always derived, never hardcoded (§5). */
+const finalIndex = () => buildTourSteps().length - 1;
 /** The built-in Back/Next buttons inside the REAL driver's nav container
     (footerButtons HOLDS them — the ownership that caused the wipe bug). */
 const navBtn = (kind) => {
@@ -632,7 +638,7 @@ await test('(tour) finishing marks completion; user data restored', async () => 
   await onboarding.startTour({ fromStep: 0 });
   const driver = globalThis.__fakeDriver;
   assert(await until(() => driver.index === 0, 4000), 'tour restarted');
-  driver.moveTo(18); // the celebration popover (last step)
+  driver.moveTo(finalIndex()); // the celebration popover (last step, derived)
   await until(() => popoverButton('Start using TapTempo') !== null, 1000);
   popoverButton('Start using TapTempo').dispatch('click', {});
   await until(() => !driver.isActive(), 1000);
@@ -740,15 +746,177 @@ await test('(tour) REGRESSION: Back/Next render on every step and Next clicks ad
   // WALK the whole tour with the driver's OWN buttons: the 1.14 nav
   // container (footerButtons) holds the built-in Back/Next, so replacing
   // its children once wiped the whole navigation (Android bug: only Skip
-  // chapter + counter remained). The buttons must exist for all 19
-  // steps AND clicking Next must actually move forward.
+  // chapter + counter remained). The buttons must exist for EVERY step
+  // AND clicking Next must actually move forward — derived, never
+  // hardcoded (the tour grew from 19 to 20 steps with chapter 4's two
+  // interactive return/reference steps). This walk IS the "complete the
+  // entire tour without skipping" test: 0 → final on Next clicks alone.
   const freshCtrl = makeController();
   const freshOnboarding = createOnboarding(freshCtrl);
   await freshOnboarding.startTour({ fromStep: 0 });
   const driver = globalThis.__fakeDriver;
   assert(await until(() => driver.index === 0 && driver.isActive(), 4000));
 
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < finalIndex(); i++) {
+    const next = navBtn('next');
+    assert(next !== null, `step ${i}: Next button is rendered`);
+    const prev = navBtn('prev');
+    if (i > 0) assert(prev !== null, `step ${i}: Back button is rendered`);
+    next.dispatch('click', {});
+    assert(await until(() => driver.index === i + 1, 500),
+      `clicking Next advanced ${i} → ${i + 1}`);
+  }
+  // The final bubble: Back stays, no Next (custom buttons are forward).
+  assert(navBtn('next') === null, 'final step: no Next');
+  assert(navBtn('prev') !== null, 'final step: Back exists');
+  // Complete the whole tour from its own final buttons:
+  popoverButton('Start using TapTempo').dispatch('click', {});
+  await until(() => !driver.isActive(), 1000);
+  assert(!driver.isActive(), 'the tour finished via its final buttons');
+  const record = JSON.parse(storeMap.get('tap-tempo-v2:onboarding:v1') ?? '{}');
+  assert(record.completed === true, 'a full walk marks the tour completed');
+});
+
+await test('(tour) metronome chapter: tab tap, swipe and key navigation all complete', async () => {
+  // The three REAL input paths (tab click / swipe / ←→ keys) all funnel
+  // through the app's setMode → onboarding.notify({ type: 'mode' }). On
+  // top of that, every metronome-chapter step keeps the whole page
+  // interactive (driver frees the overlay only there), which is what
+  // makes tabs, swipes and the BPM row actually tappable mid-tour.
+  const steps = buildTourSteps();
+  for (const [index, def] of steps.entries()) {
+    const interactive =
+      def.chapter === 'metronome' || def.chapter === 'reference';
+    assert(Boolean(def.allowPageInteraction) === interactive,
+      `step ${index} (${def.id ?? 'final'}): page interaction ${interactive ? 'on' : 'off'}`);
+  }
+
+  // Arrive at chapter 3 from the Pedal step (Tap view — a touch tour
+  // start warps the VIEW, nav-metro itself never does: navigation is the
+  // user's task). The mode is the USER's to change:
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 11 });
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 11 && driver.isActive(), 4000));
+  assert(freshCtrl.state.mode === 'tap', 'chapter 2 ends in the Tap view');
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 12, 500));
+  assert(freshCtrl.state.mode === 'tap',
+    'nav-metro never warps the user — navigation is the exercise');
+  assert(taskEls().status.classList.contains('tt-done') === false,
+    'not in the metronome yet → no ✓');
+
+  // THE navigation happens (tab tap, swipe, ←/→ — one shared event feed):
+  freshCtrl.state.mode = 'metronome';
+  freshOnboarding.notify({ type: 'mode' });
+  assert(driver.index === 12, 'no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ after the navigation');
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 13, 500), 'Next available after completion');
+  driver.destroy();
+  await until(() => !driver.isActive(), 1000);
+
+  // Next also works when the task was SKIPPED (user presses Next from
+  // the uncompleted step; the next step warps the view for teaching):
+  const skippedCtrl = makeController();
+  const skippedOnboarding = createOnboarding(skippedCtrl);
+  await skippedOnboarding.startTour({ fromStep: 11 });
+  const skipDriver = globalThis.__fakeDriver;
+  assert(await until(() => skipDriver.index === 11 && skipDriver.isActive(), 4000));
+  skippedCtrl.state.mode = 'metronome'; // chapter 3's staging view
+  skipDriver.moveTo(12);
+  await until(() => skipDriver.index === 12, 500);
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => skipDriver.index === 13, 500),
+    'Next advances without the completed task');
+  skipDriver.destroy();
+  await until(() => !skipDriver.isActive(), 1000);
+});
+
+await test('(tour) metronome start/stop tasks complete in place', async () => {
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 15 }); // metro-start
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 15 && driver.isActive(), 4000));
+  // The user presses ▶ Start (app notifies):
+  freshCtrl.state.metroPlaying = true;
+  freshOnboarding.notify({ type: 'metro-start' });
+  assert(driver.index === 15, 'no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ metronome is clicking');
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 16, 500));
+  // Stop→tap→start: complete via the app's real stop event:
+  freshCtrl.state.metroPlaying = false;
+  freshOnboarding.notify({ type: 'metro-stop' });
+  assert(driver.index === 16, 'no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ stage loop done');
+  // BPM / tap-to-set stay user-owned the whole chapter:
+  assert(freshCtrl.state.metroBpm === 120, 'the guide never touches the tempo');
+  driver.destroy();
+  await until(() => !driver.isActive(), 1000);
+});
+
+await test('(tour) chapter 4: return to Tap keeps the reference; compare completes', async () => {
+  const freshCtrl = makeController();
+  // The user measured things in chapter 1 (reference 118):
+  freshCtrl.state.series = [{ n: 1, bpm: 118, deviation: null }];
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 17 }); // Step A: return
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 17 && driver.isActive(), 4000));
+  assert(freshCtrl.state.mode === 'metronome', 'staged in the metronome view');
+  assert(taskEls().status.classList.contains('tt-done') === false, 'task open');
+
+  // The user returns via the metronome-handoff path (tab / swipe / ↑):
+  // the app stops the click, resets series and seeds the reference.
+  freshCtrl.state.metroPlaying = false;
+  freshCtrl.state.mode = 'tap';
+  freshCtrl.state.series = [{ n: 1, bpm: 126, deviation: null }]; // reference = the metro BPM
+  freshOnboarding.notify({ type: 'mode' });
+  assert(driver.index === 17, 'Step A: no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), 'Step A: green ✓');
+  assert(freshCtrl.state.series[0].bpm === 126,
+    'the metronome BPM followed along as the reference');
+
+  // Next → Step B: compare against the reference.
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 18, 500));
+  assert(taskEls().status.classList.contains('tt-done') === false,
+    'Step B open: no compared measurement yet');
+  // The user taps a NEW tempo; the engine locks it with a deviation:
+  freshCtrl.state.series = [
+    { n: 1, bpm: 126, deviation: null },
+    { n: 2, bpm: 129, deviation: 3 },
+  ];
+  freshOnboarding.notify({ type: 'series-locked' });
+  assert(driver.index === 18, 'Step B: no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), 'Step B: green ✓');
+  // The app displays ref (126), measured (129) and deviation (+3) itself;
+  // the tour just completed the task — no simulated numbers anywhere.
+  navBtn('next').dispatch('click', {});
+  assert(await until(() => driver.index === 19, 500), 'Next reaches the final bubble');
+  popoverButton('Start using TapTempo').dispatch('click', {});
+  await until(() => !driver.isActive(), 1000);
+  assert(!driver.isActive(), 'finished after the full reference walkthrough');
+});
+
+await test('(tour) REGRESSION: Back/Next render on every step and Next clicks advance', async () => {
+  // WALK the whole tour with the driver's OWN buttons: the 1.14 nav
+  // container (footerButtons) holds the built-in Back/Next, so replacing
+  // its children once wiped the whole navigation (Android bug: only Skip
+  // chapter + counter remained). The buttons must exist for EVERY step
+  // AND clicking Next must actually move forward — derived, never
+  // hardcoded (the tour grew from 19 to 20 steps with chapter 4's two
+  // interactive return/reference steps).
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 0 });
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 0 && driver.isActive(), 4000));
+
+  for (let i = 0; i < finalIndex(); i++) {
     const next = navBtn('next');
     assert(next !== null, `step ${i}: Next button is rendered`);
     const prev = navBtn('prev');
@@ -805,8 +973,8 @@ await test('(tour) custom buttons and skip link survive popover re-renders (dedu
 
   // Re-render cycles like Back/forward navigation produce:
   const reenter = async (i) => {
-    driver.moveTo((i + 1) % 19);
-    await until(() => driver.index === (i + 1) % 19, 500);
+    driver.moveTo((i + 1) % finalIndex());
+    await until(() => driver.index === (i + 1) % finalIndex(), 500);
     driver.moveTo(i);
     await until(() => driver.index === i, 500);
   };

@@ -276,12 +276,16 @@ export function buildTourSteps({
       description:
         'The two views work like pages of a pager. The tempo you measured ' +
         'follows along — the metronome loads it automatically.',
-      task: 'Swipe to the metronome — or use your previous/next-view keys.',
+      task: 'Swipe to the metronome — or tap the Metronome tab here.',
       done: 'You are in the metronome view.',
       gate: 'inMetro',
       requireView: 'metronome',
-      /* The user's task here IS the navigation — never warp them there. */
+      /* The user's task here IS the navigation — never warp them there.
+         Page-level pointer interaction stays ON so tabs, swipes and the
+         view keys all work (disableActiveInteraction only covers the
+         highlighted element's own region). */
       warpOnEntry: false,
+      allowPageInteraction: true,
     },
     {
       chapter: 'metronome',
@@ -292,6 +296,8 @@ export function buildTourSteps({
         'Type an exact tempo here, or use − and + for one-BPM steps ' +
         '(hold them to slide). The metronome loads the reference tempo you ' +
         'measured — 120 BPM until anything else exists.',
+      /* The whole control row must stay tappable next to the highlight. */
+      allowPageInteraction: true,
     },
     {
       chapter: 'metronome',
@@ -302,6 +308,7 @@ export function buildTourSteps({
         `You can also tap a new tempo right here — it applies from the ` +
         `third tap on, and the tap key (${tapKey}) counts too. The click ` +
         `follows live.`,
+      allowPageInteraction: true,
     },
     {
       id: 'metro-start',
@@ -317,6 +324,7 @@ export function buildTourSteps({
       done: 'The metronome is clicking.',
       gate: 'metroOn',
       requireView: 'metronome',
+      allowPageInteraction: true,
     },
     {
       id: 'metro-stop-retap',
@@ -332,9 +340,10 @@ export function buildTourSteps({
       done: 'The whole stage loop — done.',
       gate: 'metroStopRetap',
       requireView: 'metronome',
+      allowPageInteraction: true,
     },
 
-    /* ---- Chapter 4 · Back to Tap ------------------------------------------- */
+    /* ---- Chapter 4 · Back to Tap, with the reference ----------------------- */
     {
       id: 'nav-back',
       chapter: 'reference',
@@ -342,12 +351,32 @@ export function buildTourSteps({
       side: 'bottom',
       title: 'Chapter 4 · Back to Tap, with the reference',
       description:
-        `Returning from the metronome, its tempo comes along as the ` +
-        `REFERENCE — tap again and you measure how much the tempo drifted ` +
-        `while you played.`,
-      task: 'Stop the metronome and go back to Tap (swipe right, or the Tap tab).',
-      done: 'The metronome\u2019s tempo is now your reference.',
-      gate: 'backToTapRef',
+        'Returning from the metronome, its tempo comes along as the ' +
+        'REFERENCE — that is how you measure how much the tempo drifted ' +
+        'while you played.',
+      task:
+        `Stop the metronome and return to Tap. The metronome's latest BPM ` +
+        `will follow along as your reference tempo (tap the Tap tab, swipe ` +
+        `right, or use the context pedal ${contextKey} while it plays).`,
+      done: 'The metronome\u2019s tempo followed along as your reference (see "Ref: … BPM").',
+      gate: 'returnToTap',
+      requireView: 'metronome',
+      allowPageInteraction: true,
+    },
+    {
+      id: 'compare-reference',
+      chapter: 'reference',
+      element: '#tap-zone',
+      side: 'bottom',
+      title: 'Compare with the reference',
+      description:
+        'The tap zone now shows all three numbers at once: "Ref:" (the ' +
+        'metronome\u2019s tempo), the big measured BPM, and the deviation line ' +
+        'with its green/yellow/red verdict.',
+      task: 'Tap a new tempo to see whether you\u2019re playing faster or slower.',
+      done: 'Measured against your reference — the deviation (+/− BPM) is your drift.',
+      gate: 'compared',
+      allowPageInteraction: true,
     },
 
     /* ---- The final bubble (no highlight, centered by Driver.js) ------------ */
@@ -357,9 +386,8 @@ export function buildTourSteps({
       side: undefined,
       title: 'You\u2019re ready! \u{1F389}',
       description:
-        'You can now measure the tempo by tapping or automatically, compare ' +
-        'measurements, and use the metronome while you play. The guide ' +
-        'restores any measurements and settings it borrowed.',
+        'You can now measure tempo, compare multiple readings, use ' +
+        'Auto-BPM and transfer tempo to and from the metronome.',
     },
   ];
 }
@@ -484,16 +512,28 @@ export function createOnboarding(controller) {
       on: 'metro-stop',
       when: () => flow.metroPlayed && !controller.isMetronomePlaying(),
     },
-    backToTapRef: {
+    returnToTap: {
       on: 'mode',
+      // The user is back in Tap/Auto, the metronome is stopped, and the
+      // app's handoff has seeded the reference — exactly what the tab /
+      // swipe / context-pedal paths do (plain ←/→ navigation never stops
+      // the click, so it cannot fake this).
       when: () => {
         const state = controller.getEngineState();
         return (
           controller.getCurrentMode() === 'tap' &&
-          state.referenceBpm != null &&
-          !controller.isMetronomePlaying()
+          !controller.isMetronomePlaying() &&
+          state.referenceBpm != null
         );
       },
+    },
+    compared: {
+      on: 'series-locked',
+      // A COMPARED measurement exists: after the metronome handoff the
+      // engine holds only the synthetic reference series (deviation
+      // null), so a locked series WITH a deviation can only be a fresh
+      // tap measured against the reference.
+      when: () => controller.getEngineState().lastSeries?.deviation != null,
     },
   };
 
@@ -1001,6 +1041,12 @@ export function createOnboarding(controller) {
           showButtons: isFinalStep(def) ? ['previous', 'close'] : ['next', 'previous', 'close'],
         },
         disableActiveInteraction: false, // the tour never blocks real use
+        /* Interactive chapters keep the WHOLE page tappable (tabs,
+           swipes, BPM input, play/stop, pedals' UI targets): driver
+           toggles body.driver-page-interactive per step, which frees the
+           overlay paths and every page element from pointer-events:none.
+           Other steps keep the dimmed, focused overlay. */
+        allowPageInteraction: def.allowPageInteraction === true,
       }));
 
       attachPopoverGuards();
