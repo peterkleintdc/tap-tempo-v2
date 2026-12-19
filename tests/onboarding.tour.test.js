@@ -42,10 +42,9 @@ try {
 
 const registry = new Map(); // id → element
 function fakeEl(tag = 'div') {
-  return {
+  const el = {
     tag,
     className: '',
-    textContent: '',
     checked: false,
     disabled: false,
     open: false,
@@ -64,13 +63,28 @@ function fakeEl(tag = 'div') {
     },
     appendChild(child) {
       this.children.push(child);
+      child.parentElement = this;
       if (this === document.head && child.tag === 'link') {
         queueMicrotask(() => child.dispatch('load'));
       }
       return child;
     },
     append(...kids) {
-      this.children.push(...kids);
+      for (const kid of kids) this.appendChild(kid);
+    },
+    prepend(child) {
+      this.children.unshift(child);
+      child.parentElement = this;
+      return child;
+    },
+    insertBefore(child, ref) {
+      const i = this.children.indexOf(ref);
+      if (i === -1) this.appendChild(child);
+      else {
+        this.children.splice(i, 0, child);
+        child.parentElement = this;
+      }
+      return child;
     },
     replaceChildren() {
       this.children.length = 0;
@@ -93,7 +107,34 @@ function fakeEl(tag = 'div') {
     close() {
       this.open = false;
     },
+    classList: {
+      add(...cls) {
+        for (const c of cls) el._classes.add(c);
+      },
+      remove(...cls) {
+        for (const c of cls) el._classes.delete(c);
+      },
+      contains(c) {
+        return el._classes.has(c);
+      },
+    },
+    _classes: new Set(),
   };
+  // Real-DOM textContent semantics: setting replaces all children with a
+  // text node; reading on a parent concatenates the descendants.
+  let ownText = '';
+  Object.defineProperty(el, 'textContent', {
+    get() {
+      if (!el.children.length) return ownText;
+      return el.children.map((c) => c.textContent).join('');
+    },
+    set(value) {
+      ownText = value;
+      el.children.length = 0;
+    },
+    configurable: true,
+  });
+  return el;
 }
 
 const bodies = { appended: [] };
@@ -132,11 +173,36 @@ writeFileSync(
     'const created = [];',
     'const popovers = [];',
     'function fakeElement(tag = "div") {',
-    '  return { tag, className: "", textContent: "", children: [],',
-    '    addEventListener() {}, removeEventListener() {},',
+    '  const el = { tag, className: "", children: [],',
+    '    listeners: {}, dataset: {},',
+    '    classList: {',
+    '      add(...cls) { for (const c of cls) el._classes.add(c); },',
+    '      remove(...cls) { for (const c of cls) el._classes.delete(c); },',
+    '      contains(c) { return el._classes.has(c); },',
+    '    },',
+    '    _classes: new Set(),',
+    '    addEventListener() {}, removeEventListener() {}, blur() {},',
+    '    dispatch(type, event) { for (const fn of this.listeners[type] ?? []) fn(event); },',
     '    replaceChildren() { this.children.length = 0; },',
-    '    appendChild(c) { this.children.push(c); return c; },',
-    '    append(...cs) { this.children.push(...cs); } };',
+    '    appendChild(c) { this.children.push(c); c.parentElement = this; return c; },',
+    '    append(...cs) { for (const c of cs) this.appendChild(c); },',
+    '    insertBefore(c, ref) {',
+    '      const i = this.children.indexOf(ref);',
+    '      if (i === -1) this.appendChild(c);',
+    '      else { this.children.splice(i, 0, c); c.parentElement = this; }',
+    '      return c;',
+    '    },',
+    '  };',
+    '  let ownText = "";',
+    '  Object.defineProperty(el, "textContent", {',
+    '    get() {',
+    '      if (!el.children.length) return ownText;',
+    '      return el.children.map((c) => c.textContent).join("");',
+    '    },',
+    '    set(v) { ownText = v; el.children.length = 0; },',
+    '    configurable: true,',
+    '  });',
+    '  return el;',
     '}',
     'export function driver(config) {',
     '  const inst = {',
@@ -151,8 +217,25 @@ writeFileSync(
     '        this.config.onHighlightStarted(undefined, step, { index: i });',
     '      }',
     '      if (step && this.config.onPopoverRender) {',
-    '        const popover = fakeElement("popover");',
-    '        popover.footerButtons = fakeElement("footer");',
+    '        // Same shape as the real driver 1.14 popover:',
+    '        // wrapper > [title, description, footer > [progress, nav]]',
+    '        const wrapper = fakeElement("popover");',
+    '        const title = fakeElement("title");',
+    '        const description = fakeElement("description");',
+    '        const footer = fakeElement("footer");',
+    '        const progress = fakeElement("progress");',
+    '        const nav = fakeElement("nav");',
+    '        footer.appendChild(progress);',
+    '        footer.appendChild(nav);',
+    '        wrapper.appendChild(title);',
+    '        wrapper.appendChild(description);',
+    '        wrapper.appendChild(footer);',
+    '        const popover = wrapper;',
+    '        popover.title = title;',
+    '        popover.description = description;',
+    '        popover.footer = footer;',
+    '        popover.progress = progress;',
+    '        popover.footerButtons = nav;',
     '        popovers.push({ index: i, popover });',
     '        this.config.onPopoverRender(popover, { index: i });',
     '      }',
@@ -276,6 +359,18 @@ const popoverButton = (label) => {
   const popover = lastPopover();
   return popover?.footerButtons?.children.find((b) => b.textContent === label) ?? null;
 };
+/** The task/status rows decoratePopover inserts into the popover body. */
+const taskEls = () => {
+  const popover = lastPopover();
+  return {
+    task: popover?.children.find((el) => el.className === 'tt-tour-task') ?? null,
+    status: popover?.children.find((el) => el.className === 'tt-tour-status') ?? null,
+  };
+};
+const skipLink = () => {
+  const popover = lastPopover();
+  return popover?.footer?.children.find((el) => el.className === 'tt-tour-link') ?? null;
+};
 
 const CTRL = makeController();
 const onboarding = createOnboarding(CTRL);
@@ -297,45 +392,112 @@ await test('(tour) welcome auto-shows on first start, Start begins the tour', as
   assert(Array.isArray(driver.config.steps) && driver.config.steps.length >= 18,
     'all steps registered');
   assert(driver.config.allowKeyboardControl === false, 'pedal keys stay app-owned');
+  // Navigation contract: Back + Next + Close on every step, Next always
+  // present (the final bubble's forward buttons are its custom ones).
+  for (const [index, step] of driver.config.steps.entries()) {
+    const buttons = step.popover.showButtons;
+    if (index === driver.config.steps.length - 1) {
+      assert(buttons.includes('previous') && buttons.includes('close')
+        && !buttons.includes('next'), `final step: Back+Close, no Next (got ${buttons})`);
+    } else {
+      assert(buttons.includes('next') && buttons.includes('previous')
+        && buttons.includes('close'), `step ${index}: Next+Back+Close (got ${buttons})`);
+    }
+  }
+  assert(driver.config.progressText === 'Step {{current}} of {{total}}',
+    '"Step X of 19" progress text');
   // Texts get the controller's live bindings/settings baked in.
   assert(driver.config.steps[0].popover.description.includes('↓'), 'tap key label');
-  assert(driver.config.steps[3].popover.description.includes('3 seconds'), 'live timeout');
+  // Step 0 renders its task line ("Your task: Tap 4 more times.") and a
+  // hidden status row for the completion state.
+  assert(taskEls().task !== null, 'task line rendered');
+  assert(taskEls().task.textContent.includes('Tap 4 more times.'), 'task text');
+  assert(taskEls().status !== null && !taskEls().status.classList.contains('tt-done'),
+    'status row present, not done yet');
 });
 
-await test('(tour) tap4 gate advances only on valid taps, with a settle delay', async () => {
+await test('(tour) tap4: done state on 4 valid taps — NO automatic advance', async () => {
   const driver = globalThis.__fakeDriver;
-  // Four sloppy taps without any live BPM never advance.
+  // Sloppy taps without a live BPM never complete the task.
   CTRL.state.liveBpm = null;
   for (let i = 0; i < 4; i++) onboarding.notify({ type: 'tap' });
-  await sleep(1000);
-  assert(driver.index === 0, `no liveBpm → does not advance (at ${driver.index})`);
-  // Valid tapping does — after the short settle delay, not instantly.
+  assert(taskEls().status.classList.contains('tt-done') === false,
+    'no ✓ without a valid read');
+  // Four valid taps DO complete it — and the tour stays put:
   CTRL.state.liveBpm = 120;
   onboarding.notify({ type: 'tap' });
-  assert(driver.index === 0, 'not before the delay');
-  assert(await until(() => driver.index === 1, 1500), 'advanced to step 1');
+  assert(driver.index === 0, 'no automatic transition');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ shown');
+  assert(taskEls().status.textContent.includes('\u2713 Great! Your tempo has been measured.'),
+    `confirmation text (got: ${taskEls().status.textContent})`);
+  // The task line itself reads "Your task: Tap 4 more times."
+  assert(taskEls().task.textContent.startsWith('Your task:'),
+    `task line (got: ${taskEls().task.textContent})`);
 });
 
-await test('(tour) second-series gate waits for a NEW locked series', async () => {
+await test('(tour) Next works with or without a completed task; Back shows ✓ again', async () => {
   const driver = globalThis.__fakeDriver;
+  driver.moveNext(); // the user's own Next (step 0 was completed above)
+  assert(driver.index === 1, 'Next advances');
+  driver.moveNext();
+  assert(driver.index === 2, 'Next advances without any task on this step');
+  driver.moveNext();
+  assert(driver.index === 3, 'Next skips the task during the End-a-series step');
+  CTRL.state.liveBpm = null; // the task was NOT done here
+  driver.movePrevious(); // Back
+  assert(driver.index === 2);
+  driver.movePrevious();
+  assert(driver.index === 1);
+  driver.movePrevious();
+  assert(driver.index === 0, 'Back reaches the completed step');
+  assert(taskEls().status.classList.contains('tt-done'),
+    'the ✓ is still there on re-entry (completed set)');
+});
+
+await test('(tour) second series: gate completes in place, index never moves', async () => {
+  const driver = globalThis.__fakeDriver;
+  CTRL.state.series = [{ n: 1, bpm: 120, deviation: null }];
   driver.moveTo(6); // series-two step
   assert(driver.index === 6);
-  CTRL.state.series = [{ n: 1, bpm: 120, deviation: null }];
   onboarding.notify({ type: 'series-locked' }); // only the FIRST series so far
-  await sleep(1100);
-  assert(driver.index === 6, 'one series is not enough');
+  assert(taskEls().status.classList.contains('tt-done') === false,
+    'one series is not enough');
   CTRL.state.series = [
     { n: 1, bpm: 120, deviation: null },
     { n: 2, bpm: 121, deviation: 1 },
   ];
   onboarding.notify({ type: 'series-locked' });
-  assert(await until(() => driver.index === 7, 1500), 'advanced to the Reset step');
+  assert(driver.index === 6, 'no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ after the second series');
 });
 
-await test('(tour) a user reset satisfies the Reset-all step AND discards the restore', async () => {
+await test('(tour) a satisfied gate shows ✓ immediately on step ENTRY (live state)', async () => {
   const driver = globalThis.__fakeDriver;
+  CTRL.state.mode = 'metronome'; // the user is already there
+  driver.moveTo(12); // nav-metro step
+  assert(driver.index === 12);
+  assert(taskEls().status.classList.contains('tt-done'),
+    'already-in-metronome completes on entry, no event needed');
+  CTRL.state.mode = 'tap'; // back for the later tests
+});
+
+await test('(tour) Reset all: user reset completes the step AND discards the restore', async () => {
+  const driver = globalThis.__fakeDriver;
+  driver.moveTo(7); // reset-all step
+  assert(driver.index === 7);
   onboarding.notify({ type: 'reset' }); // the user pressed Reset all
-  assert(await until(() => driver.index === 8, 1500), 'advanced to Auto chapter');
+  assert(driver.index === 7, 'no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ on the reset step');
+  // The data-isolation rule still applies later at cleanup:
+  // flow.userReset is set, so planRestore() will discard.
+});
+
+await test('(tour) Skip chapter is a discreet link and jumps to the next chapter', async () => {
+  const driver = globalThis.__fakeDriver;
+  assert(skipLink() !== null, 'link present on a chapter step');
+  skipLink().dispatch('click', {});
+  assert(driver.index === ONBOARDING_CHAPTERS[1].startStep,
+    `jumped to the Auto chapter (index ${driver.index})`);
 });
 
 await test('(tour) pedal step: leaving the chapter restores the role + releases the mic', async () => {
@@ -343,27 +505,58 @@ await test('(tour) pedal step: leaving the chapter restores the role + releases 
   driver.moveTo(11); // pedal-roles
   assert(await until(() => driver.index === 11, 1000));
   assert(popoverButton('Keep this change') !== null, 'custom keep button present');
+  CTRL.journal.length = 0;
 
-  // The user flips the pedal (app-side toggle) then just moves on:
+  // The user flips the pedal (the app notifies) — the task completes:
   CTRL.state.pedal = 'auto';
+  onboarding.notify({ type: 'pedal' });
+  assert(driver.index === 11, 'no automatic advance');
+  assert(taskEls().status.classList.contains('tt-done'), '✓ pedal role switched');
+
   CTRL.state.autoRunning = true;
-  driver.moveNext(); // Next → leave step 11
+  driver.moveNext(); // the user's own Next → leave step 11
   assert(await until(() => driver.index === 12, 1000));
   assert(CTRL.journal.some(([k, v]) => k === 'setPedalBehavior' && v === 'tap'),
     'previous pedal role restored');
   assert(CTRL.journal.some(([k]) => k === 'stopAuto'),
     'Auto stopped + mic released at the chapter end');
+  // The restore itself must NOT read as a fresh completion:
+  assert(!CTRL.journal.some(([k]) => k === 'noop'));
+});
+
+await test('(tour) leaving the pedal step WITHOUT flipping keeps the role untouched', async () => {
+  // A fresh instance = a clean session (an earlier pass may already have
+  // legitimately completed this step; the ✓ then STAYS — only a clean
+  // session can show the not-done state again).
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 11 });
+  const driver = globalThis.__fakeDriver;
+  assert(await until(() => driver.index === 11 && driver.isActive(), 4000));
+  assert(taskEls().status.classList.contains('tt-done') === false,
+    'nothing flipped → no ✓');
+  driver.moveNext();
+  assert(await until(() => driver.index === 12, 1000));
+  assert(!freshCtrl.journal.some(([k]) => k === 'setPedalBehavior'),
+    'no pointless restore — the role never changed');
+  driver.destroy();
+  await until(() => !driver.isActive(), 1000);
 });
 
 await test('(tour) "Keep this change" keeps the flipped pedal role', async () => {
+  // Fresh instance again: the session here has never completed step 11.
+  const freshCtrl = makeController();
+  const freshOnboarding = createOnboarding(freshCtrl);
+  await freshOnboarding.startTour({ fromStep: 11 });
   const driver = globalThis.__fakeDriver;
-  CTRL.journal.length = 0;
-  driver.moveTo(11); // back to the pedal step
-  assert(await until(() => driver.index === 11, 1000));
-  CTRL.state.pedal = 'auto'; // user flips again
+  assert(await until(() => driver.index === 11 && driver.isActive(), 4000));
+  freshCtrl.state.pedal = 'auto'; // the user flips the role
   popoverButton('Keep this change').dispatch('click', {});
   assert(await until(() => driver.index === 12, 1000));
-  assert(!CTRL.journal.some(([k]) => k === 'setPedalBehavior'), 'no restore — the change was kept');
+  assert(!freshCtrl.journal.some(([k]) => k === 'setPedalBehavior'),
+    'no restore — the change was kept explicitly');
+  driver.destroy();
+  await until(() => !driver.isActive(), 1000);
 });
 
 await test('(tour) quitting mid-tour (✕) stops auto + metronome and restores data', async () => {
@@ -489,24 +682,33 @@ await test('(tour) the Help checkbox re-activates an opted-out introduction', ()
   welcomeDialog.close();
 });
 
-await test('(tour) cleanup leaves zero stray timers on step-change churn', async () => {
-  // Hammer gates and steps in odd order; then quit and make sure the
-  // tour never advanced on its own afterwards.
-  const driver = globalThis.__fakeDriver;
+await test('(tour) no stray events ever move the tour; quit stays clean', async () => {
+  // Events without a matching active TASK must not complete or move
+  // anything; after a quit nothing reacts at all.
   storeMap.delete('tap-tempo-v2:onboarding:v1');
   await onboarding.startTour({ fromStep: 0 });
-  await until(() => driver.index === 0, 4000);
-  for (const type of ['tap', 'reset', 'series-locked', 'mode', 'auto', 'metro-stop']) {
+  const driver = globalThis.__fakeDriver; // the NEW instance (re-grab!)
+  assert(await until(() => driver.index === 0 && driver.isActive(), 4000));
+  CTRL.state.autoRunning = true;
+  for (const type of ['auto-reading', 'series-locked', 'metro-stop', 'pedal']) {
     onboarding.notify({ type });
-    driver.moveNext();
   }
+  assert(driver.index === 0, 'irrelevant events never advance the tour');
+  assert(taskEls().status.classList.contains('tt-done') === false,
+    'irrelevant events never complete the current task either');
+  driver.moveNext();
+  onboarding.notify({ type: 'tap' });
+  assert(driver.index === 1, 'a tap on a task-free step only bookkeeps');
   driver.destroy();
-  const before = buildTourSteps().length; // just touching the pure API is safe
-  assert(before >= 18);
   const indexAfter = globalThis.__fakeDriver.index;
-  await sleep(1400); // longer than the longest gate delay
-  assert(globalThis.__fakeDriver.index === indexAfter, 'no timer-driven advance after quit');
+  await sleep(120); // any stray scheduled callback would fire by now
+  assert(globalThis.__fakeDriver.index === indexAfter,
+    'nothing advances after quit');
   assert(onboarding.isActive() === false);
+  onboarding.notify({ type: 'tap' });
+  assert(globalThis.__fakeDriver.index === indexAfter,
+    'notify after quit is a no-op');
+  CTRL.state.autoRunning = false;
 });
 
 report('onboarding tour');

@@ -23,7 +23,11 @@ const failures = [];
 export function test(name, fn) {
   const result = fn();
   if (result instanceof Promise) {
-    result.then(
+    // The RETURNED promise is the settled chain, not the raw body
+    // promise: the tour suite awaits `test(...)` at top level, so a test
+    // rejection must never escape past the bookkeeping below (an escaped
+    // rejection would crash the whole Node run).
+    const settled = result.then(
       () => {
         passed += 1;
       },
@@ -31,7 +35,7 @@ export function test(name, fn) {
         failures.push(`${name}\n    ${error.message}`);
       },
     );
-    return result;
+    return settled;
   }
   passed += 1;
 }

@@ -1063,7 +1063,14 @@ html:root {
   font-size: clamp(11px, 1.9vmin, 13px);
 }
 
-/* Driver's built-in footer buttons (Next / Back) get app-style shapes. */
+/* Driver's built-in footer buttons: Next is THE obvious way forward
+   (solid green, biggest), Back stays quiet, the progress text is always
+   visible. The footer wraps on 320 px phones instead of clipping. */
+.driver-popover.tt-popover .driver-popover-footer {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
 .driver-popover.tt-popover .driver-popover-footer-btn {
   background: var(--panel);
   color: var(--text);
@@ -1075,10 +1082,22 @@ html:root {
   cursor: pointer;
 }
 
+.driver-popover.tt-popover .driver-popover-prev-btn {
+  background: transparent;
+  color: var(--muted);
+}
+
 .driver-popover.tt-popover .driver-popover-next-btn {
   background: var(--green-bg);
   border-color: transparent;
   color: #fff;
+  font-weight: 800;
+  padding: 10px 22px;
+}
+
+.driver-popover.tt-popover .driver-popover-btn-disabled,
+.driver-popover.tt-popover .driver-popover-footer .driver-popover-btn-disabled[aria-disabled] {
+  opacity: 0.45;
 }
 
 /* --- custom tour buttons the onboarding module injects --- */
@@ -1101,6 +1120,64 @@ html:root {
 }
 
 .tt-tour-btn:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* --- task + completion status inside the popover ---
+
+   Every interactive step reads: title / explanation / "Your task: …" /
+   (on completion) a green ✓ line. The status row stays hidden until the
+   gate fires; there is never an automatic transition afterwards — the
+   user presses Next themselves. */
+
+.tt-tour-task {
+  margin-top: 8px;
+  font-size: clamp(13px, 2.2vmin, 16px);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.tt-tour-task strong {
+  color: var(--green);
+  font-weight: 800;
+}
+
+.tt-tour-status {
+  display: none;
+  margin-top: 6px;
+  font-size: clamp(13px, 2.2vmin, 16px);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.tt-tour-status.tt-done {
+  display: block;
+  color: var(--green);
+}
+
+/* --- "Skip chapter": a discreet text link, never a competing button --- */
+
+.tt-tour-link {
+  background: none;
+  border: none;
+  padding: 2px 2px;
+  color: var(--muted);
+  font-size: clamp(11px, 1.9vmin, 13px);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  margin-right: 8px;
+  align-self: center;
+}
+
+.tt-tour-link:hover,
+.tt-tour-link:focus-visible {
+  color: var(--text);
+}
+
+.tt-tour-link:focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 2px;
 }

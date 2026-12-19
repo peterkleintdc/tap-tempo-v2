@@ -17,11 +17,13 @@
  *   started only by the real Auto button press, modes are switched only
  *   by the user (swipe / tabs / keys), the metronome starts only by its
  *   own button. The tour just reacts to the app's real events.
- * - Interactive steps advance on app events (a valid tap count, a locked
- *   series, auto reading, mode change, metronome start/stop) with a
- *   SHORT settle delay — never on a bare timer as the only method — and
- *   every step keeps a working Next button so the tour can never trap
- *   the user (no music, denied mic, changed mind: always a way forward).
+ * - Interactive steps carry a TASK ("Your task: …"). When the app's own
+ *   events prove the task was done, the step shows a green ✓ with a
+ *   short confirmation — and nothing else happens: the user presses Next
+ *   THEMSELVES. The tour never advances on its own, so there are no
+ *   tour-owned timers at all. Every step keeps Next/Back/Close (Next is
+ *   always available, even with the task unfinished), so the user can
+ *   never get stuck; "Skip chapter" is a discreet text link.
  * - The tour's measurements are ISOLATED from user data: before the
  *   tour the current series list / auto graph points / metronome BPM /
  *   pedal role are snapshotted; afterwards the snapshot is restored,
@@ -30,8 +32,8 @@
  *   planRestore() (pure, tested).
  * - Cleanup (both natural end and a mid-tour quit) stops Auto + releases
  *   the mic, stops a playing metronome, restores the pedal role and the
- *   snapshot, clears every timer and tears down every listener of its
- *   own. Ordinary app use is never blocked afterwards.
+ *   snapshot and tears down every listener of its own. Ordinary app use
+ *   is never blocked afterwards.
  *
  * WHY disable Driver's own keyboard control unconditionally: ←/→ and
  * ↑/↓ are BOUND PEDAL / app actions (view switching, tap). Driver's
@@ -121,8 +123,10 @@ export function buildTourSteps({
       title: 'Chapter 1 · Tap: measure and compare',
       description:
         `Tap here in time with the music. You can also use your right pedal ` +
-        `(${tapKey}) or the key you chose in Settings. Try at least four ` +
-        `taps — the guide continues on its own.`,
+        `(${tapKey}) or the key you chose in Settings — every tap is ` +
+        `registered on this surface.`,
+      task: 'Tap 4 more times.',
+      done: 'Great! Your tempo has been measured.',
       gate: 'tap4',
     },
     {
@@ -152,9 +156,10 @@ export function buildTourSteps({
       side: 'top',
       title: 'End a series',
       description:
-        `Stop tapping for ${timeoutSeconds} seconds (of silence — the ` +
-        `timeout in Settings). The measurement then ends and is saved as ` +
-        `its own series. Try it now — the guide continues when it locks.`,
+        `A series ends by silence, not by a button: stop tapping and the ` +
+        `measurement locks itself and is saved as its own series.`,
+      task: `Stop tapping for ${timeoutSeconds} seconds.`,
+      done: 'The series is locked and saved.',
       gate: 'locked1',
     },
     {
@@ -183,9 +188,10 @@ export function buildTourSteps({
       side: 'bottom',
       title: 'Two measurements — compare them',
       description:
-        'Tap again to make a NEW measurement. Your earlier series stays in ' +
-        'the list, so you can compare the results. Make a second series ' +
-        'when you are ready — the guide continues when it locks.',
+        'Make a second measurement: your earlier series stays in the list ' +
+        'and the graph, so you can compare the results against the reference.',
+      task: 'Tap again to make a second series.',
+      done: 'Second series saved — compare the two in the list and graph.',
       gate: 'series2',
     },
     {
@@ -195,10 +201,11 @@ export function buildTourSteps({
       side: 'bottom',
       title: 'Reset all',
       description:
-        `Want to start completely fresh? Reset all clears the measurements ` +
+        `Want to start completely fresh? Reset all clears every measurement ` +
         `and resets the app. Your context key (${contextKey}, left pedal) ` +
-        `does the same full reset in this view. Try it — or press Next and ` +
-        `keep your data.`,
+        `does the same full reset in this view.`,
+      task: 'Try Reset all — or press Next and keep your data.',
+      done: 'Everything cleared — that is the full reset in action.',
       gate: 'triedReset',
     },
 
@@ -211,9 +218,10 @@ export function buildTourSteps({
       title: 'Chapter 2 · Auto (mic)',
       description:
         'Auto listens to the music through the microphone and tries to find ' +
-        'the tempo by itself. Press the button to try — the microphone only ' +
-        'starts when YOU press. Denying permission is fine: you can always ' +
-        'continue with Next.',
+        'the tempo by itself. The microphone only starts when YOU press — ' +
+        'denying permission is fine, you can always continue with Next.',
+      task: 'Press 🎤 Auto to start listening.',
+      done: 'Auto is listening.',
       gate: 'autoOn',
     },
     {
@@ -224,8 +232,9 @@ export function buildTourSteps({
       description:
         'Auto shows the tempo the analysis considers most likely (the big ' +
         'number). This chip shows how the measurement is doing — the more ' +
-        'analyses agree, the more reliable the result. No music playing ' +
-        'right now? Just press Next.',
+        'analyses agree, the more reliable the result.',
+      task: 'Give it a moment with music playing — or just press Next.',
+      done: 'Auto has an estimate. Watch the confidence in the chip.',
       gate: 'autoReading',
     },
     {
@@ -235,9 +244,10 @@ export function buildTourSteps({
       title: 'Help Auto by tapping',
       description:
         'Sometimes Auto locks onto the double or half tempo. If Auto hears ' +
-        '120 BPM but you feel 60: tap the tempo you hear — Auto switches to ' +
-        'your reading (the label shows "½ via tap"). Try it while Auto is ' +
-        'running, or just continue.',
+        '120 BPM but you feel 60: tap the tempo you hear and Auto switches ' +
+        'to your reading — the label shows "½ via tap".',
+      task: 'Tap the tempo YOU hear while Auto is listening.',
+      done: 'Your taps are steering Auto\u2019s choice.',
       gate: 'steerTap',
     },
     {
@@ -248,10 +258,11 @@ export function buildTourSteps({
       title: 'The pedal\u2019s two roles',
       description:
         `Your right pedal (${tapKey}) can tap tempo — or start and stop ` +
-        `Auto. Press this chip to switch between the two; the role saves ` +
-        `immediately. Try flipping it. Afterwards the guide puts your ` +
-        `previous role back — unless you keep the change below.`,
-      gate: null,
+        `Auto. This chip switches between the two; the change saves ` +
+        `immediately.`,
+      task: 'Press the chip to try switching the pedal\u2019s role.',
+      done: 'Pedal role switched (saved at once).',
+      gate: 'pedalFlip',
       customButton: { id: 'keep-pedal', label: 'Keep this change', kind: 'primary' },
     },
 
@@ -263,9 +274,10 @@ export function buildTourSteps({
       side: 'bottom',
       title: 'Chapter 3 · The metronome',
       description:
-        'Swipe to the metronome, or use your previous/next-view keys. The ' +
-        'tempo you measured follows along. Try to get there yourself — the ' +
-        'guide continues when you arrive.',
+        'The two views work like pages of a pager. The tempo you measured ' +
+        'follows along — the metronome loads it automatically.',
+      task: 'Swipe to the metronome — or use your previous/next-view keys.',
+      done: 'You are in the metronome view.',
       gate: 'inMetro',
       requireView: 'metronome',
       /* The user's task here IS the navigation — never warp them there. */
@@ -287,8 +299,9 @@ export function buildTourSteps({
       side: 'top',
       title: 'Or tap a tempo',
       description:
-        `You can also tap a new tempo right here, from the third tap on — ` +
-        `the tap key (${tapKey}) counts too. The click follows live.`,
+        `You can also tap a new tempo right here — it applies from the ` +
+        `third tap on, and the tap key (${tapKey}) counts too. The click ` +
+        `follows live.`,
     },
     {
       id: 'metro-start',
@@ -297,8 +310,11 @@ export function buildTourSteps({
       side: 'top',
       title: 'Start the click',
       description:
-        'Start the metronome to play with an even tempo. The left pedal ' +
-        `(${contextKey}) starts it too. Try it — sound on!`,
+        'The metronome plays a steady click with an accent on beat one — ' +
+        `exactly like on stage. The left pedal (${contextKey}) starts it ` +
+        `too.`,
+      task: 'Press ▶ Start.',
+      done: 'The metronome is clicking.',
       gate: 'metroOn',
       requireView: 'metronome',
     },
@@ -309,11 +325,11 @@ export function buildTourSteps({
       side: 'top',
       title: 'Stop → tap → start',
       description:
-        `While it plays: the right pedal (${tapKey}) stops the metronome — ` +
-        `and that same press becomes tap 1 of a NEW measurement. Keep ` +
-        `tapping the new tempo, then start the click again with the left ` +
-        `pedal (${contextKey}). The workflow you will use on stage — try ` +
-        `the whole loop.`,
+        `The on-stage loop: 1. stop with the right pedal (${tapKey}) — that ` +
+        `same press is tap 1 of a NEW measurement. 2. Keep tapping the new ` +
+        `tempo. 3. Start the click again with the left pedal (${contextKey}).`,
+      task: 'Try the whole loop with the real pedal.',
+      done: 'The whole stage loop — done.',
       gate: 'metroStopRetap',
       requireView: 'metronome',
     },
@@ -326,10 +342,11 @@ export function buildTourSteps({
       side: 'bottom',
       title: 'Chapter 4 · Back to Tap, with the reference',
       description:
-        'Stop the metronome and go back to Tap (swipe right, or the Tap ' +
-        `tab). The metronome's tempo follows along as the REFERENCE — tap ` +
-        `again and you measure how much the tempo drifted while you played. ` +
-        `Try it: return to Tap now.`,
+        `Returning from the metronome, its tempo comes along as the ` +
+        `REFERENCE — tap again and you measure how much the tempo drifted ` +
+        `while you played.`,
+      task: 'Stop the metronome and go back to Tap (swipe right, or the Tap tab).',
+      done: 'The metronome\u2019s tempo is now your reference.',
       gate: 'backToTapRef',
     },
 
@@ -348,94 +365,9 @@ export function buildTourSteps({
 }
 
 /* -------------------------------------------------------------------- *
- * The driver factory — the impure half: DOM, driver.js, timers, the
- * app controller. Its pure data lives above.
+ * The driver factory — the impure half: DOM, driver.js and the app
+ * controller hooks. Its pure data lives above.
  * -------------------------------------------------------------------- */
-
-/** The interactive-step gate table. `on` names the notify() event that
-    satisfies a step (never a bare timer); `when` re-checks LIVE app
-    state so a step never advances on stale events; on-step-entry the
-    gate is also evaluated when `alsoOnEntry` asks for it (e.g. the user
-    arrived in metronome view before the step did). */
-function createGates(controller) {
-  return {
-    tap4: {
-      on: 'tap',
-      alsoOnEntry: false,
-      delayMs: 800,
-      when: (flow) =>
-        flow.taps >= 4 && controller.getEngineState().liveBpm != null,
-    },
-    locked1: {
-      on: 'series-locked',
-      alsoOnEntry: false,
-      delayMs: 900,
-      when: () => true,
-    },
-    series2: {
-      on: 'series-locked',
-      alsoOnEntry: false,
-      delayMs: 900,
-      when: (flow) =>
-        controller.getEngineState().series.length >= flow.seriesAtStart + 2,
-    },
-    triedReset: {
-      on: 'reset',
-      alsoOnEntry: false,
-      delayMs: 700,
-      when: () => true,
-    },
-    autoOn: {
-      on: 'auto',
-      alsoOnEntry: false,
-      delayMs: 1200,
-      when: (flow) => flow.autoRunning || controller.getAutoSnapshot().running,
-    },
-    autoReading: {
-      on: 'auto-reading',
-      alsoOnEntry: false,
-      delayMs: 1000,
-      when: () => true,
-    },
-    steerTap: {
-      on: 'tap',
-      alsoOnEntry: false,
-      delayMs: 800,
-      when: () => controller.getAutoSnapshot().running,
-    },
-    inMetro: {
-      on: 'mode',
-      alsoOnEntry: true,
-      delayMs: 600,
-      when: () => controller.getCurrentMode() === 'metronome',
-    },
-    metroOn: {
-      on: 'metro-start',
-      alsoOnEntry: true,
-      delayMs: 800,
-      when: (flow) => flow.metroPlayed || controller.isMetronomePlaying(),
-    },
-    metroStopRetap: {
-      on: 'metro-stop',
-      alsoOnEntry: true,
-      delayMs: 800,
-      when: (flow) => flow.metroPlayed && !controller.isMetronomePlaying(),
-    },
-    backToTapRef: {
-      on: 'mode',
-      alsoOnEntry: false,
-      delayMs: 800,
-      when: () => {
-        const state = controller.getEngineState();
-        return (
-          controller.getCurrentMode() === 'tap' &&
-          state.referenceBpm != null &&
-          !controller.isMetronomePlaying()
-        );
-      },
-    },
-  };
-}
 
 /** Farewell note when the tour library cannot load (CDN down, offline):
     a transient, non-blocking notice — the app keeps working as always. */
@@ -449,8 +381,6 @@ function showTransientNotice(text) {
 }
 
 export function createOnboarding(controller) {
-  const gates = createGates(controller);
-
   /* ---------- lifecycle state ---------- */
   let driverObj = null; // the Driver.js instance while a tour runs
   let activeIndex = -1; // which tour step the driver is showing
@@ -458,10 +388,10 @@ export function createOnboarding(controller) {
   let finished = false; // cleanup already ran (idempotence guard)
   let turningDown = false; // destroy() is ours — driver hooks stay quiet
   let starting = false; // a startTour is in flight — no double instance
-  let advanceTimer = null; // the ONLY scheduled advance (one at a time)
-  let advanceForIndex = null;
-  const timers = new Set(); // every timer onboarding owns, for cleanup
   let popoverGuards = null; // { focusin, click } — blur handlers while active
+  /** Task + status elements of the ACTIVE step's popover (re-created by
+      onPopoverRender for every step; completion updates them in place). */
+  let taskRefs = { taskEl: null, statusEl: null, index: -1 };
 
   const flow = {
     taps: 0,
@@ -470,6 +400,8 @@ export function createOnboarding(controller) {
     autoRunning: false,
     metroPlayed: false,
     keepPedalChange: false,
+    /** Indexes of steps whose task the user completed (Back shows ✓). */
+    completed: new Set(),
   };
 
   /** The step definitions of the RUNNING tour (set at start; the gates
@@ -483,26 +415,80 @@ export function createOnboarding(controller) {
     flow.autoRunning = controller.getAutoSnapshot().running;
     flow.metroPlayed = false;
     flow.keepPedalChange = false;
+    flow.completed = new Set();
   }
 
-  /** Run `fn` after `delayMs`; the handle is registered so cleanup can
-      stop EVERY pending callback (§11: no tour timer survives a quit). */
-  function later(fn, delayMs) {
-    const id = setTimeout(() => {
-      timers.delete(id);
-      fn();
-    }, delayMs);
-    timers.add(id);
-    return id;
-  }
+  /* ---------- the interactive-step gate table ---------- */
+  // `on` names the notify() event that can complete a step (never a bare
+  // timer); `when` re-checks LIVE app state so a stale event can never
+  // complete a step. Every gate is ALSO evaluated when its step becomes
+  // active, so tasks already satisfied by live state (the user reached
+  // the metronome early, two series already exist…) show done at once.
 
-  function clearAllTimers() {
-    if (advanceTimer !== null) clearTimeout(advanceTimer);
-    for (const id of timers) clearTimeout(id);
-    timers.clear();
-    advanceTimer = null;
-    advanceForIndex = null;
-  }
+  const gates = {
+    tap4: {
+      on: 'tap',
+      when: () => flow.taps >= 4 && controller.getEngineState().liveBpm != null,
+    },
+    locked1: {
+      on: 'series-locked',
+      when: () => true,
+    },
+    series2: {
+      on: 'series-locked',
+      when: () =>
+        controller.getEngineState().series.length >= flow.seriesAtStart + 2,
+    },
+    triedReset: {
+      on: 'reset',
+      when: () => true,
+    },
+    autoOn: {
+      on: 'auto',
+      when: () => flow.autoRunning || controller.getAutoSnapshot().running,
+    },
+    autoReading: {
+      on: 'auto-reading',
+      when: () => true,
+    },
+    steerTap: {
+      on: 'tap',
+      when: () => controller.getAutoSnapshot().running,
+    },
+    pedalFlip: {
+      on: 'pedal',
+      // Only a change AWAY from the pre-tour role counts — the tour's own
+      // restore (leaving the chapter / cleanup) flips it BACK and must
+      // never read as a completed task.
+      when: () => {
+        const original = session?.snapshot.pedalBehavior;
+        return original == null || controller.getPedalBehavior() !== original;
+      },
+    },
+    inMetro: {
+      on: 'mode',
+      when: () => controller.getCurrentMode() === 'metronome',
+    },
+    metroOn: {
+      on: 'metro-start',
+      when: () => flow.metroPlayed || controller.isMetronomePlaying(),
+    },
+    metroStopRetap: {
+      on: 'metro-stop',
+      when: () => flow.metroPlayed && !controller.isMetronomePlaying(),
+    },
+    backToTapRef: {
+      on: 'mode',
+      when: () => {
+        const state = controller.getEngineState();
+        return (
+          controller.getCurrentMode() === 'tap' &&
+          state.referenceBpm != null &&
+          !controller.isMetronomePlaying()
+        );
+      },
+    },
+  };
 
   /* ---------- welcome dialog (first start) ---------- */
 
@@ -623,40 +609,42 @@ export function createOnboarding(controller) {
     return assetsPromise;
   }
 
-  /* ---------- progression ---------- */
+  /* ---------- progression: complete in place, never auto-advance ---------- */
 
-  function clearAdvance() {
-    if (advanceTimer !== null) {
-      clearTimeout(advanceTimer);
-      advanceTimer = null;
-      advanceForIndex = null;
-    }
+  /** Show the green ✓ + confirmation on the CURRENT step's popover. */
+  function applyDoneDisplay(index) {
+    if (taskRefs.index !== index || !taskRefs.statusEl) return;
+    const step = tourSteps[index];
+    if (!step?.done) return;
+    taskRefs.statusEl.classList.add('tt-done');
+    taskRefs.statusEl.textContent = `\u2713 ${step.done}`;
   }
 
-  function scheduleAdvance(delayMs) {
-    clearAdvance();
-    advanceForIndex = driverObj?.getActiveIndex();
-    advanceTimer = later(() => {
-      advanceTimer = null;
-      if (!driverObj || !driverObj.isActive()) return;
-      if (driverObj.getActiveIndex() !== advanceForIndex) return;
-      driverObj.moveNext();
-    }, delayMs);
+  /** A gate says the user did the task. Mark the step done and show the
+      confirmation — the user presses Next THEMSELVES (clarity spec: no
+      automatic transitions). */
+  function markStepComplete(index) {
+    if (index < 0 || !tourSteps[index]?.task) return;
+    if (flow.completed.has(index)) return;
+    flow.completed.add(index);
+    applyDoneDisplay(index);
   }
-  function evaluateGate(step, event) {
-    if (!step?.gate) return;
+
+  function evaluateGate(step, index, event) {
+    if (!step?.gate) return false;
     const gate = gates[step.gate];
-    if (!gate) return;
-    if (event && event.type !== gate.on) return;
-    if (!gate.when(flow)) return;
-    scheduleAdvance(gate.delayMs);
+    if (!gate) return false;
+    if (event && event.type !== gate.on) return false;
+    if (!gate.when(flow)) return false;
+    markStepComplete(index);
+    return true;
   }
 
   /**
    * main.js feeds the app's EXISTING events here. On top of the step
    * gates, some events update counters/preconditions that later gates
    * need — they are recorded even when no gate consumes them right now
-   * (so arriving early still counts, e.g. a reset before step 6).
+   * (so arriving early still counts, e.g. a reset before the Reset step).
    */
   function notify(event) {
     if (!driverObj || !driverObj.isActive()) return;
@@ -695,19 +683,46 @@ export function createOnboarding(controller) {
         break;
     }
 
-    const step = tourSteps[driverObj.getActiveIndex()];
-    if (event) evaluateGate(step, event);
+    const index = driverObj.getActiveIndex();
+    evaluateGate(tourSteps[index], index, event);
   }
 
   /* ---------- per-step lifecycle: enters, exits, popover extras ---------- */
 
-  /** onPopoverRender: attach the custom buttons. Children are created,
-      never innerHTML (app rule). Every handler blurs its button right
-      away — a focused button would make isFormTarget() in main.js
-      swallow the pedal arrows. */
-  function decoratePopover(step, popover) {
+  /** onPopoverRender: build the task + status rows and every custom
+      control. Children are created, never innerHTML (app rule). Every
+      handler blurs its button right away — a focused button would make
+      isFormTarget() in main.js swallow the pedal arrows.
+      Driver re-renders the popover for EVERY step, so this is also where
+      a previously completed task shows its ✓ again (Back). */
+  function decoratePopover(step, popover, index) {
     popover.footerButtons.replaceChildren();
+    taskRefs = { taskEl: null, statusEl: null, index: -1 };
 
+    // --- task line + completion status (interactive steps only) ---
+    if (step.task) {
+      const taskEl = document.createElement('div');
+      taskEl.className = 'tt-tour-task';
+      const label = document.createElement('strong');
+      label.textContent = 'Your task:';
+      const tail = document.createElement('span');
+      tail.textContent = ` ${step.task}`;
+      taskEl.append(label, tail);
+
+      const statusEl = document.createElement('div');
+      statusEl.className = 'tt-tour-status';
+      statusEl.setAttribute('role', 'status');
+
+      // Between the description and the footer, in Driver's own wrapper.
+      const host = popover.description.parentElement ?? popover.wrapper;
+      host.insertBefore(statusEl, popover.footer);
+      host.insertBefore(taskEl, statusEl);
+
+      taskRefs = { taskEl, statusEl, index };
+      if (flow.completed.has(index)) applyDoneDisplay(index);
+    }
+
+    // --- custom popover buttons ---
     if (step.customButton?.id === 'keep-pedal') {
       const keep = document.createElement('button');
       keep.className = 'tt-tour-btn tt-tour-btn-primary';
@@ -721,20 +736,6 @@ export function createOnboarding(controller) {
       popover.footerButtons.appendChild(keep);
     }
 
-    const nextChapter = chapterStartAfter(tourSteps[activeIndex]?.chapter);
-    if (nextChapter != null && activeIndex < tourSteps.length - 1) {
-      const skip = document.createElement('button');
-      skip.className = 'tt-tour-btn';
-      skip.type = 'button';
-      skip.textContent = 'Skip chapter';
-      skip.addEventListener('click', () => {
-        skip.blur();
-        clearAdvance();
-        driverObj.moveTo(nextChapter);
-      });
-      popover.footerButtons.appendChild(skip);
-    }
-
     if (isFinalStep(step)) {
       const again = document.createElement('button');
       again.className = 'tt-tour-btn';
@@ -742,7 +743,6 @@ export function createOnboarding(controller) {
       again.textContent = 'Show the introduction again';
       again.addEventListener('click', () => {
         again.blur();
-        clearAdvance();
         driverObj.moveTo(0);
       });
       const done = document.createElement('button');
@@ -754,6 +754,30 @@ export function createOnboarding(controller) {
         finishTour({ completed: true });
       });
       popover.footerButtons.append(again, done);
+    }
+  }
+
+  /** Attach the discreet "Skip chapter" text link (progress side of the
+      footer). Sits OUTSIDE the primary navigation: Next stays the one
+      obvious way forward. */
+  function attachSkipLink(popover, index) {
+    const nextChapter = chapterStartAfter(tourSteps[index]?.chapter);
+    if (nextChapter == null || index >= tourSteps.length - 1) return;
+    const skip = document.createElement('button');
+    skip.className = 'tt-tour-link';
+    skip.type = 'button';
+    skip.textContent = 'Skip chapter';
+    skip.setAttribute('aria-label', `Skip to the next chapter (step ${nextChapter + 1})`);
+    skip.addEventListener('click', () => {
+      skip.blur();
+      driverObj.moveTo(nextChapter);
+    });
+    // Left side of the footer, before the progress text; fall back to a
+    // plain append if driver's DOM shape ever changes under us.
+    if (popover.progress?.parentElement === popover.footer) {
+      popover.footer.insertBefore(skip, popover.progress);
+    } else {
+      popover.footer.appendChild(skip);
     }
   }
 
@@ -786,7 +810,6 @@ export function createOnboarding(controller) {
   function handleStepEntered(index) {
     if (activeIndex >= 0 && activeIndex !== index) onLeaveStep(activeIndex);
     activeIndex = index;
-    clearAdvance(); // every step starts quiet; gates re-arm it
 
     const step = tourSteps[index];
     if (!step) return;
@@ -801,7 +824,10 @@ export function createOnboarding(controller) {
       }
     }
 
-    if (step.gate && gates[step.gate]?.alsoOnEntry) evaluateGate(step, null);
+    // Every gate is evaluated on entry as well: a task already satisfied
+    // by LIVE state (arrived in metronome view early, two series already
+    // exist, Back onto a completed step) shows its ✓ immediately.
+    evaluateGate(step, index, null);
   }
 
   /* ---------- final cleanup — idempotent, always safe ---------- */
@@ -810,8 +836,6 @@ export function createOnboarding(controller) {
     if (finished) return;
     finished = true;
     turningDown = true;
-
-    clearAllTimers();
 
     if (activeIndex >= 0) onLeaveStep(activeIndex); // chapter-end duties
 
@@ -904,7 +928,6 @@ export function createOnboarding(controller) {
       if (driverObj) {
         turningDown = true;
         if (activeIndex >= 0) onLeaveStep(activeIndex);
-        clearAllTimers();
         detachDriver();
         activeIndex = -1;
         turningDown = false;
@@ -946,7 +969,9 @@ export function createOnboarding(controller) {
           description: def.description,
           side: def.side,
           align: def.align ?? 'center',
-          showButtons: isFinalStep(def) ? ['close'] : ['next', 'previous', 'close'],
+          /* Every step: Back + Next + Close. The final bubble has no
+             "next" — its two custom buttons (below) ARE the way forward. */
+          showButtons: isFinalStep(def) ? ['previous', 'close'] : ['next', 'previous', 'close'],
         },
         disableActiveInteraction: false, // the tour never blocks real use
       }));
@@ -983,7 +1008,8 @@ export function createOnboarding(controller) {
             ? opts.index
             : driverObj?.getActiveIndex();
           if (typeof index === 'number' && defs[index]) {
-            decoratePopover(defs[index], popover);
+            decoratePopover(defs[index], popover, index);
+            attachSkipLink(popover, index);
           }
         },
         onDestroyed: () => {

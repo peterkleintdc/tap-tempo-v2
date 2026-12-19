@@ -91,9 +91,22 @@ test('tour script: only the final step skips the element highlight', () => {
 test('tour script: the interactive gates exist', () => {
   const gateIds = steps.map((s) => s.gate).filter(Boolean);
   // Tap 4×, series lock, second series, Reset, auto on, reading,
-  // tap-to-steer, navigate, start, stop→tap, back-to-Tap.
-  assert(gateIds.length >= 11, `expected at least 11 gated steps, got ${gateIds.length}`);
+  // tap-to-steer, pedal flip, navigate, start, stop→tap, back-to-Tap.
+  assert(gateIds.length >= 12, `expected at least 12 gated steps, got ${gateIds.length}`);
   assert(new Set(gateIds).size === gateIds.length, 'gate ids are unique');
+});
+
+test('tour script: interactive steps carry a task + confirmation, explanatory steps none', () => {
+  for (const [index, step] of steps.entries()) {
+    if (step.gate) {
+      assert(typeof step.task === 'string' && step.task.length > 0, `step ${index} task`);
+      assert(typeof step.done === 'string' && step.done.length > 0, `step ${index} done text`);
+    } else {
+      // §4: no green check without an actual task to complete.
+      assert(step.task === undefined && step.done === undefined,
+        `step ${index} is explanatory: no task/done fields`);
+    }
+  }
 });
 
 test('tour script: chapter table matches the actual step chapters', () => {
@@ -124,10 +137,12 @@ test('tour script: texts embed the CURRENT bindings and settings', () => {
     'tap key label baked in');
   assert(custom.find((s) => s.id === 'metro-stop-retap').description.includes('K'),
     'context key label baked in');
+  assert(custom.find((s) => s.id === 'metro-stop-retap').description.includes('SPC'),
+    'tap key label baked into the stage loop');
   assert(custom[2].description.includes('±3'), 'green threshold baked in');
   assert(custom[2].description.includes('±7'), 'yellow threshold baked in');
-  assert(custom.find((s) => s.id === 'series-lock').description.includes('5 seconds'),
-    'timeout baked in');
+  assert(custom.find((s) => s.id === 'series-lock').task.includes('5 seconds'),
+    'live timeout baked into the task text');
 });
 
 /* ---------------- tempo.js setSeries (snapshot restore) ---------------- */

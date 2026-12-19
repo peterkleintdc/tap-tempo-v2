@@ -24,11 +24,14 @@ intentionally never persisted; only Settings are.
     versioned key): *Start* / *Not now* (returns next start, nothing
     stored) / *Don't show again*. Completed tours never auto-show again;
     Settings → Help re-activates everything.
-  - **Teaches with the app's real functions**: interactive steps advance
-    on existing app events (valid taps, locked series, auto readings,
-    view changes, metronome start/stop) after short settle delays —
-    never on timers alone; every step keeps a working *Next* button and
-    chapters are skippable. The tour never starts the mic or the
+  - **Teaches with the app's real functions**: interactive steps carry a
+    "Your task" line and complete IN PLACE on existing app events
+    (valid taps, locked series, auto readings, view changes, metronome
+    start/stop) — green ✓ + confirmation, then the user presses Next
+    themselves (no automatic transitions, no tour timers at all). Every
+    step keeps Next/Back/Close with Next as the primary button,
+    "Step X of 19" progress and a discreet Skip-chapter link, so no step
+    can ever trap the user. The tour never starts the mic or the
     metronome for the user and disables Driver's own arrow-key control
     (the bound pedal keys must keep driving THE APP).
   - **Data isolation**: pre-tour series / auto graph points / metronome
@@ -43,11 +46,14 @@ intentionally never persisted; only Settings are.
     video" slot for the future.
 - **`tempo.js` → `setSeries()`**: restore a `getState()` series snapshot
   (the mechanism behind the tour's data isolation; pure + tested).
-- Tests: +30 (107 total) — onboarding storage parsing/auto-show rule,
-  tour script + chapter-table sanity, `planRestore()`, `setSeries()`
-  restore semantics, and 14 headless tour-machine scenarios (gates,
-  settle delays, chapter duties, keep-pedal, quit/finish cleanup, no
-  stray timers) run with a fake-driver test seam.
+- Tests: +35 (112 total) — onboarding storage parsing/auto-show rule,
+  tour script + chapter-table sanity incl. the task/done contract,
+  `planRestore()`, `setSeries()` restore semantics, and 18 headless
+  tour-machine scenarios (completion in place — never auto-advance —
+  entry evaluation, Back keeps the ✓, skip link, chapter duties,
+  keep-pedal, quit/finish cleanup, stray events) run with a fake-driver
+  test seam. Also fixed: the harness now never lets a test rejection
+  escape past its bookkeeping (it used to crash the whole Node run).
 
 ### Changed
 

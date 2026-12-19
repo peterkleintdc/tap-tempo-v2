@@ -95,12 +95,14 @@ js/
                       app: main.js hands in a narrow controller (reads +
                       existing actions + snapshot/restore) and feeds app
                       events via onboarding.notify(...). Built-in rules:
-                      no mic/metronome start by the guide, app-event-driven
-                      advance with always-available Next, pedal role +
-                      measurement snapshot restored on EVERY exit. Pure
-                      parts (step script, planRestore, storage parse) are
-                      tested; the tour state machine is exercised headless
-                      via configureDriverAssetsForTesting (test seam).
+                      no mic/metronome start by the guide, tasks complete
+                      IN PLACE (green ✓ — no auto-advance, no tour
+                      timers; Next/Back/Close on every step, Next always
+                      available), pedal role + measurement snapshot
+                      restored on EVERY exit. Pure parts (step script,
+                      planRestore, storage parse) are tested; the tour
+                      state machine is exercised headless via
+                      configureDriverAssetsForTesting (test seam).
   wakelock.js         Screen Wake Lock wrapper; fails silently by design.
 tests/
   harness.js          shared micro test harness (test/assert/report)

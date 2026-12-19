@@ -46,9 +46,15 @@ The tour teaches the real workflow by doing, in four chapters:
    come along as the **reference BPM**.
 
 Interactive steps advance on the APP'S OWN events (a valid measurement, a
-locked series, an auto reading, view changes, metronome start/stop) after
-a short settle delay — every step also has a working **Next** button, and
-each chapter has a **Skip chapter** button, so no step can ever trap you.
+locked series, an auto reading, view changes, metronome start/stop) — but
+**nothing ever happens automatically**: completing a task shows a green
+**✓** with a short confirmation in the popover, and the user presses
+**Next** themself. Every step is built the same way — a short title, an
+explanation of the function, an explicit **"Your task: …"** line, a status
+row for interactive steps, and consistent **Back / Next / ✕ Close**
+buttons with **Next as the obvious way forward** ("Step X of 19" is
+always visible). Next works with or without a completed task and "Skip
+chapter" is a discreet text link, so no step can ever trap the user.
 
 The first launch shows a welcome dialog: **Start** / **Not now** (returns
 next start) / **Don't show again**. The tour NEVER auto-shows again after
