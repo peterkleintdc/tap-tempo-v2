@@ -23,7 +23,7 @@
  *    exclusively for human-readable CSV timestamps, never for tempo math.
  */
 
-import { computeBpm } from './tempo.js';
+import { computeBpm, median } from './tempo.js';
 
 const LIB_URL = 'https://cdn.jsdelivr.net/npm/realtime-bpm-analyzer@6.3.1/dist/index.esm.js';
 
@@ -189,6 +189,14 @@ const ui = {
   startButton: $('start-button'),
   stopButton: $('stop-button'),
   message: $('message'),
+  // Tone-test card (standalone mic session, independent of Start/Stoppa).
+  toneExpected: $('tone-expected'),
+  toneMeasure: $('tone-measure'),
+  toneStop: $('tone-stop'),
+  toneMedian: $('tone-median'),
+  toneLast: $('tone-last'),
+  toneQuota: $('tone-quota'),
+  toneMeta: $('tone-meta'),
   logCount: $('log-count'),
   csvButton: $('csv-button'),
   logClear: $('log-clear'),
@@ -800,6 +808,11 @@ function teardownRun() {
 
 async function startListening() {
   if (state.running || state.settingUp) return;
+  if (toneState.running) {
+    // Both paths open the mic; two concurrent sessions would fight over it.
+    showMessage('Stoppa tontesten först — den håller mikrofonen öppen i en egen session.');
+    return;
+  }
   state.settingUp = true;
   setUiRunning(true);
   hideMessage();
@@ -1097,6 +1110,138 @@ ui.logClear.addEventListener('click', () => {
 loadLibrary().catch(() => {
   // Silent: the Start handler reports it properly when actually used.
 });
+
+/* --------------------------------------------------------------- tontest */
+
+/**
+ * Standalone tone measurement: own mic session, high-resolution FFT
+ * (AnalyserNode fftSize 32768), peak picked between 200 and 5000 Hz and
+ * refined by parabolic interpolation in the dB domain, converted to Hz with
+ * the context's own sampleRate. The median of the last 20 readings is what
+ * the user judges: a 1000 Hz source reading a steady 1050 means the SOURCE
+ * plays 5 % fast; combined with the klockkvot it separates a slow-delivering
+ * chain from a fast-playing phone. Same mic constraints as mode A; the mic
+ * is fully released on Stoppa (tracks stopped + context closed).
+ */
+const toneState = {
+  running: false,
+  settingUp: false,
+  ctx: null,
+  stream: null,
+  analyser: null,
+  data: null,
+  samples: [],
+  timer: null,
+};
+
+const TONE_MIN_HZ = 200;
+const TONE_MAX_HZ = 5000;
+/** Below this (dBFS) the window holds only noise — do not feed the median. */
+const TONE_MIN_DB = -75;
+
+function toneExpectedHz() {
+  const value = Number(ui.toneExpected.value);
+  return Number.isFinite(value) && value >= TONE_MIN_HZ && value <= TONE_MAX_HZ ? value : null;
+}
+
+function measureToneOnce() {
+  if (!toneState.running || !toneState.analyser) return;
+  toneState.analyser.getFloatFrequencyData(toneState.data);
+  const binHz = toneState.ctx.sampleRate / toneState.analyser.fftSize;
+  // Peak search window in bins (interior indices: parabola needs ±1).
+  const iStart = Math.max(1, Math.ceil(TONE_MIN_HZ / binHz));
+  const iEnd = Math.min(toneState.data.length - 2, Math.floor(TONE_MAX_HZ / binHz));
+  let best = iStart;
+  for (let i = iStart; i <= iEnd; i++) {
+    if (toneState.data[i] > toneState.data[best]) best = i;
+  }
+  if (toneState.data[best] < TONE_MIN_DB) {
+    ui.toneLast.textContent = '— (för tyst)';
+    return;
+  }
+  // Parabolic interpolation of the dB peak → sub-bin frequency.
+  const y1 = toneState.data[best - 1];
+  const y2 = toneState.data[best];
+  const y3 = toneState.data[best + 1];
+  const denom = y1 - 2 * y2 + y3;
+  const delta = denom === 0
+    ? 0
+    : Math.max(-0.5, Math.min(0.5, 0.5 * (y1 - y3) / denom));
+  const hz = (best + delta) * binHz;
+  toneState.samples.push(hz);
+  if (toneState.samples.length > 20) toneState.samples.shift();
+
+  const med = median(toneState.samples);
+  const expected = toneExpectedHz();
+  ui.toneLast.textContent = `${hz.toFixed(1)} Hz`;
+  ui.toneMedian.textContent = med == null ? '—' : `${med.toFixed(1)} Hz`;
+  ui.toneQuota.textContent = expected != null && med != null
+    ? `${(med / expected).toFixed(4)} ×`
+    : '— (ange förväntad Hz)';
+  ui.toneMeta.textContent =
+    `sampleRate: ${toneState.ctx.sampleRate} Hz · fft: ${toneState.analyser.fftSize} · mätningar: ${toneState.samples.length}`;
+}
+
+/** Release everything the tone test opened — every track + the context. */
+function teardownTone() {
+  if (toneState.timer != null) { clearInterval(toneState.timer); toneState.timer = null; }
+  toneState.stream?.getTracks().forEach((track) => track.stop());
+  void toneState.ctx?.close().catch(() => {});
+  toneState.ctx = null;
+  toneState.stream = null;
+  toneState.analyser = null;
+  toneState.data = null;
+  toneState.samples = [];
+  toneState.running = false;
+  ui.toneStop.hidden = true;
+  ui.toneMeasure.disabled = false;
+  ui.toneMeasure.textContent = 'Mät ton';
+}
+
+async function startToneMeasure() {
+  if (toneState.running || toneState.settingUp) return;
+  toneState.settingUp = true;
+  ui.toneMeasure.disabled = true;
+  hideMessage();
+  try {
+    // Same mic constraints as mode A: voice processing off.
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Mikrofon-API:t finns inte här — kräver HTTPS (GitHub Pages) eller localhost.');
+    }
+    toneState.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+    toneState.ctx = new AudioContext();
+    await toneState.ctx.resume();
+    const source = toneState.ctx.createMediaStreamSource(toneState.stream);
+    const analyser = toneState.ctx.createAnalyser();
+    analyser.fftSize = 32768; // max FFT — ~1.5 Hz bins at 48 kHz
+    analyser.smoothingTimeConstant = 0; // averaging blurs the peak
+    source.connect(analyser); // analyser is a sink: never to destination
+    toneState.analyser = analyser;
+    toneState.data = new Float32Array(analyser.frequencyBinCount);
+    toneState.running = true;
+    measureToneOnce();
+    toneState.timer = setInterval(measureToneOnce, 1000);
+    ui.toneStop.hidden = false;
+    ui.toneMeasure.textContent = 'Mäter…';
+    showMessage('Tontest igång — spela en konstant ton och läs medianen. Stoppa när du är klar (släpper mikrofonen).', 'info');
+  } catch (err) {
+    teardownTone();
+    showMessage(describeSetupError(err));
+  } finally {
+    toneState.settingUp = false;
+  }
+}
+
+function stopToneMeasure() {
+  if (!toneState.running && !toneState.settingUp) return;
+  teardownTone();
+  showMessage('Tontest stoppat — mikrofonen är släppt.', 'info');
+}
+
+ui.toneMeasure.addEventListener('click', () => { ui.toneMeasure.blur(); startToneMeasure(); });
+ui.toneStop.addEventListener('click', () => { ui.toneStop.blur(); stopToneMeasure(); });
 
 // Static page facts: which browser reports itself (iPad WebKit diagnosis).
 ui.diagUa.textContent = navigator.userAgent;

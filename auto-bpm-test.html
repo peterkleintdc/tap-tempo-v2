@@ -235,6 +235,7 @@
     .tap-hint { color: var(--muted); font-size: 12px; margin: 8px 0; }
 
     .controls { display: flex; gap: 10px; margin: 16px 0 12px; }
+    .controls-tight { margin: 10px 0 4px; }
     .btn {
       appearance: none;
       border: 1px solid var(--border);
@@ -437,6 +438,25 @@
         <option value="F">F — skalad: bibliotekets BPM × uppmätt klockkvot</option>
       </select>
       <p class="small muted">Läget gäller nästa Start (byt inte under pågående session). Kör ett läge i taget, Stoppa mellan varje. E och F kör samma uppsättning som A — de byter bara vilken BPM som är primär (avvikelse/klassificering räknas på den). Kick- och skalad-BPM mäts i alla lägen. Kalibrera mot exakta klick/ton: <a href="./click.html">click.html</a> på en annan enhet.</p>
+    </section>
+
+    <section class="card" id="tone-card">
+      <h2>Tontest</h2>
+      <p class="small muted">Mäter vilken frekvens mikrofonen <em>faktiskt</em> levererar: FFT-toppen (paraboliskt interpolerad) i 200–5000 Hz, median av de senaste 20 mätningarna. Spela tonen från <a href="./click.html">click.html</a> (🎵 1000 Hz) på en annan enhet. Om medianen stadigt läser t.ex. 1050 Hz för en 1000 Hz-ton spelas källan 5 % för snabbt — och om klockkvoten (diagnosen) är 0,95 samtidigt är leveransen 5 % långsam. Tontesten öppnar mikrofonen i en egen session; stoppa pågående lyssning först.</p>
+      <div class="ref-row">
+        <label for="tone-expected">Förväntad (Hz)</label>
+        <input id="tone-expected" type="number" min="200" max="5000" step="1" value="1000" inputmode="numeric" />
+      </div>
+      <div class="controls controls-tight">
+        <button id="tone-measure" class="btn btn-primary" type="button">Mät ton</button>
+        <button id="tone-stop" class="btn" type="button" hidden>■ Stoppa mätning</button>
+      </div>
+      <dl class="stats">
+        <div><dt>Median (20)</dt><dd id="tone-median">—</dd></div>
+        <div><dt>Senaste</dt><dd id="tone-last">—</dd></div>
+        <div><dt>Kvot</dt><dd id="tone-quota">—</dd></div>
+      </dl>
+      <p class="small muted mono" id="tone-meta">sampleRate: — · fft: — · mätningar: 0</p>
     </section>
 
     <div class="controls">
