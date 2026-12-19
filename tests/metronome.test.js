@@ -16,7 +16,8 @@ import { test, assert, assertClose, report } from './harness.js';
 import { clampBpm, metronomeBpmOnSwitch, createTempoTapRoll, pickAutoBpm, freshTapBpm } from '../js/mode.js';
 import { secondsPerBeat, createBeatClock } from '../js/beat-clock.js';
 import { createTempoEngine } from '../js/tempo.js';
-import { parseMetronomeSettings, DEFAULT_METRONOME_SETTINGS } from '../js/settings.js';
+import { parseMetronomeSettings, DEFAULT_METRONOME_SETTINGS, parseKeysSettings } from '../js/settings.js';
+import { DEFAULT_KEYS, createKeyRouter, formatCode, functionBoundTo } from '../js/keys.js';
 
 /* ---------------- clampBpm ---------------- */
 
@@ -307,6 +308,84 @@ test('freshTapBpm: guidance expires with the series timeout window', () => {
   const oneTap = { phase: 'tapping', liveBpm: null };
   assert(freshTapBpm(oneTap, 99900, 99950, 3000) === null,
     'a single fresh tap has no tempo estimate yet');
+});
+
+/* ---------------- keyboard & pedal mapping (pure) ----------------
+   js/keys.js holds the action ids, defaults and the runtime router;
+   settings.js persists them under its own versioned key. The router is
+   exercised with fake key events here — no DOM keyboard needed. */
+
+test('parseKeysSettings: garbage falls back to the default table', () => {
+  for (const junk of [null, 'nope', 7, {}, []]) {
+    const s = parseKeysSettings(junk);
+    assert(s.tapStop === 'ArrowDown');
+    assert(s.contextAction === 'ArrowUp');
+    assert(s.prevView === 'ArrowLeft');
+    assert(s.nextView === 'ArrowRight');
+    assert(s.resetAll === null && s.fullscreen === null && s.graphToggle === null,
+      'the optional actions ship unbound');
+  }
+});
+
+test('parseKeysSettings: junk codes become null, unknown ids are dropped', () => {
+  const s = parseKeysSettings({
+    tapStop: 42, // wrong type → null
+    contextAction: 'definitely not a code', // pattern mismatch → null
+    prevView: 'KeyJ', // valid, kept
+    bogusAction: 'KeyQ', // unknown id → dropped entirely
+    graphToggle: 'none', // explicit none → null
+  });
+  assert(s.tapStop === null && s.contextAction === null);
+  assert(s.prevView === 'KeyJ');
+  assert(s.graphToggle === null);
+  assert(!('bogusAction' in s), 'unknown ids never enter the mapping');
+});
+
+test('formatCode: readable names for KeyX/DigitX, dash for unbound', () => {
+  assert(formatCode('KeyJ') === 'J');
+  assert(formatCode('Digit3') === '3');
+  assert(formatCode('ArrowDown') === 'ArrowDown');
+  assert(formatCode('Space') === 'Space');
+  assert(formatCode(null) === '—');
+});
+
+test('createKeyRouter: a bound key dispatches its action exactly once', () => {
+  const router = createKeyRouter();
+  let taps = 0;
+  router.on('tapStop', () => { taps += 1; });
+  router.setMapping({ tapStop: 'ArrowDown', contextAction: 'ArrowUp' });
+  const ev = { code: 'ArrowDown', repeat: false };
+  assert(router.handleKeydown(ev) === 'tapStop', 'returns the consumed action');
+  assert(taps === 1);
+  assert(router.handleKeydown({ code: 'ArrowDown', repeat: true }) === null,
+    'auto-repeat is never a second press (one press = one action)');
+  assert(router.handleKeydown({ code: 'F1', repeat: false }) === null,
+    'unbound codes dispatch nothing');
+  assert(taps === 1);
+});
+
+test('createKeyRouter: setMapping swaps bindings live; dispatch triggers holes', () => {
+  const router = createKeyRouter();
+  let resets = 0;
+  let starts = 0;
+  router.on('resetAll', () => { resets += 1; });
+  router.on('tapStop', () => { starts += 1; });
+  router.setMapping({ tapStop: 'KeyZ', resetAll: 'KeyR' });
+  assert(router.handleKeydown({ code: 'ArrowDown', repeat: false }) === null,
+    'old ArrowDown binding is gone after rebinding');
+  router.handleKeydown({ code: 'KeyZ', repeat: false });
+  assert(starts === 1);
+  assert(router.dispatch('resetAll') === true, 'direct dispatch for app shells');
+  assert(resets === 1);
+  assert(router.dispatch('graphToggle') === false, 'no handler → no dispatch');
+});
+
+test('functionBoundTo finds a conflict binding', () => {
+  const mapping = { tapStop: 'KeyZ', contextAction: 'ArrowUp', resetAll: 'KeyZ' };
+  assert(functionBoundTo(mapping, 'KeyZ') === 'tapStop',
+    'first bound action wins (KEY_FUNCTIONS order)');
+  assert(functionBoundTo(mapping, 'ArrowUp') === 'contextAction');
+  assert(functionBoundTo(mapping, 'F9') === null);
 });
 
 /* ---------------- report ---------------- */

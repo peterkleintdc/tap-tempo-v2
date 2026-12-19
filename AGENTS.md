@@ -32,6 +32,13 @@ js/
                       auto display selection: pickAutoBpm (nearest of
                       candidates + ×½/×2/×⅔/×1½ when a fresh tap exists)
                       and freshTapBpm (tap freshness = series timeout).
+  keys.js             Keyboard & pedal mapping, SEPARATED from the
+                      actions: KEY_FUNCTIONS (7 bindable ids), DEFAULT_KEYS
+                      (↓ tap/stop, ↑ context action, ←/→ views), router
+                      dispatch by KeyboardEvent.code (auto-repeat always
+                      ignored) + dispatch() for native shells. Storage
+                      lives in settings.js (keys:v1); default mapping is
+                      the two-pedal rehearsal scheme.
   autoBpm.js          Auto (mic) engine — the ONLY module that knows the
                       analysis library (realtime-bpm-analyzer, PINNED
                       6.3.1 via jsDelivr CDN; loaded in a user gesture;
@@ -266,9 +273,16 @@ AUTO (MIC) MODE
   'pulse'): implement `create(el, {reducedMotion}) → {show(beat),reset()}`,
   register in `VISUAL_MODES` there AND in `VISUAL_MODE_NAMES`
   (js/settings.js); optionally a selector UI next to volume/mute.
-- **Pedal mapping per mode** lives in main.js's keydown router (see
-  README table). Up/Down deliberately use auto-repeat; tap actions
-  deliberately do not. Keep the asymmetry.
+- **Pedal mapping**: actions live in main.js (`keyTapStop`,
+  `keyContextAction`, `navigate`, …) wired ONCE onto the router from
+  js/keys.js — which key runs which action is user data (Settings →
+  Keyboard & Pedals, versioned `keys:v1`). Defaults: ↓ = tap/stop (right
+  pedal; while playing it stops AND that press is tap 1 of a new series),
+  ↑ = context action (reset+mic release / start / stop-and-return),
+  ← / → = view navigation with `setMode(..., { navigation: true })` —
+  navigation must NEVER start or stop the metronome. Auto-repeat is
+  ignored for EVERY bound action (one press = one action) — keep it that
+  way.
 - **Screen taps dispatch on release, swipe to switch modes**: bindModeSwipe
   (main.js) synthesizes screen taps with their pointerdown timestamp on
   pointerup, and switches modes on ≥48 px horizontal-dominant travel
@@ -283,7 +297,7 @@ Planned feature: a list of songs (name, BPM, optional key) the user
 steps through in Metronome mode ("next song" via pedal).
 
 - **Data model**: `[{ id, name, bpm, key?, notes? }]`, persisted under a
-  THIRD versioned key `tap-tempo-v2:setlist:v1` inside settings.js with
+  FOURTH versioned key `tap-tempo-v2:setlist:v1` inside settings.js with
   its own `parseSetlist()` (same sanitize pattern). Editable in a new
   Settings tab or an inline editor on the metronome stage.
 - **State**: `setlist` + `currentSongId` live in mode.js as pure state

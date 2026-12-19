@@ -5,6 +5,47 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/); the
 project uses [SemVer](https://semver.org/). Series/measurement data is
 intentionally never persisted; only Settings are.
 
+## [0.5.0] — 2026-12-19
+
+### Changed
+
+- **Remappable keyboard & pedal control** (branch `keyboard-controls`),
+  two BT pedals first: ↓ = right pedal (**Tap / Stop**), ↑ = left pedal
+  (**Context action**), ← / → = **previous / next view**. Defaults:
+  - Tap/Auto: ↓ taps (existing series logic), ↑ = **Reset all + stops
+    auto and releases the mic**.
+  - Metronome (stopped): ↓ = tap-to-set (from the 3rd tap, metronome
+    stays stopped), ↑ = **start** on the current BPM.
+  - Metronome (playing): ↓ = **stop + that press becomes tap 1 of a new
+    series** (the core pedal loop: stop → tap new tempo → ↑ restarts the
+    click on it), ↑ = stop & **return to Tap/Auto** with the metronome
+    BPM as the reference.
+  - ← / → navigate like the mode swipes, **never starting or stopping
+    the metronome** (`setMode(..., { navigation: true })`); auto-repeat
+    is ignored for every bound action; bound keys never scroll the page.
+- **Settings → Keyboard & Pedals**: 7 rebindable actions (the four above
+  plus voluntary **Reset all**, **Full screen**, **Show / hide graph**,
+  unbound by default). Change captures the next keypress (Esc cancels),
+  Clear removes, Reset keys restores defaults; a key already in use
+  shows a **Replace?** warning so one key never drives two actions.
+  Applied on Save, persisted under a third versioned key
+  (`tap-tempo-v2:keys:v1`), matched by `KeyboardEvent.code`.
+- **Keyboard ±1 BPM nudges are gone** by default (the arrows are the
+  pedals now) — use the −/+ buttons or the number input.
+- Swipes, tabs, on-screen buttons, Auto-BPM, metronome audio, graphs and
+  the auto-bpm-test page are unchanged.
+
+### Added
+
+- **`js/keys.js`**: action ids + default table + `createKeyRouter()`
+  (code→action dispatch, unit-tested with fake key events, incl.
+  repeat-suppression and live rebinding) and `dispatch()` for a future
+  native Android/iOS shell's non-keyboard controllers. `parseKeysSettings()`
+  / `loadKeysSettings()` / `saveKeysSettings()` live in settings.js per
+  convention.
+- Tests: 6 new (70 total) — key mapping parsing, router dispatch,
+  binding-conflict lookup, code formatting.
+
 ## [0.4.0] — 2026-12-19
 
 ### Added

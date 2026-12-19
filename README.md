@@ -32,6 +32,10 @@ tempo:
   stage), a horizontal swipe changes mode — **finger left → Metronome**,
   **finger right → Tap** (Metronome sits "to the right", like a pager).
   Horizontal-dominant travel only, so rhythm tapping can never trigger it.
+- **Key navigation** (← / → by default): **previous / next view**, the
+  same trip as a swipe, including when the metronome is playing — but it
+  **never starts or stops the metronome** and leaves the tap series alone
+  (swipes keep their classic side effects; see the table below).
 - **Tap → Metronome**: the metronome loads the measured **reference BPM**
   if one exists; otherwise the last metronome tempo you used; otherwise 120.
 - **Metronome → Tap**: all series are reset **and the metronome BPM becomes
@@ -41,22 +45,56 @@ tempo:
 - **Auto (mic) survives a mode switch**; only *starting the metronome*
   stops it (see *Auto BPM (microphone)* below).
 
-### Pedal & keys — per mode
+### Pedal & keys — default mapping
 
-| Key / pedal | Tap mode | Metronome mode |
-| --- | --- | --- |
-| **Right Arrow** (right pedal) | tap (measure tempo) | tap a new tempo — rolling last-8 + outlier filter, **applies from the 3rd tap**, live while playing |
-| **Left Arrow** (left pedal) | reset all series | not playing → **Start** — at the current **auto tempo** when auto has a value (else unchanged behavior) · playing → **Stop and switch to Tap mode** (metronome BPM becomes the reference) |
-| **Up / Down Arrow** | — | ±1 BPM (hold = repeat) |
+Dependencies go to plain arrow keys — how Bluetooth pedals present
+themselves. **↓ is the right pedal, ↑ is the left pedal:**
 
-(The same auto→metronome handoff also runs on the ▶ **Start** button.)
+| Key | Action | Tap/Auto view | Metronome view (stopped) | Metronome view (playing) |
+| --- | --- | --- | --- | --- |
+| **↓ (down)** *right pedal* | **Tap / Stop** | registers a tap (existing rolling last-8 + outlier window, 3 s series lock) | registers a tap — from the **3rd tap** the suggested BPM loads into the metronome (it stays stopped) | **stops the metronome** and this same press counts as **tap 1 of a new series** — keep tapping to measure a new tempo |
+| **↑ (up)** *left pedal* | **Context action** | **Reset all + releases the mic** (auto stopped, tap series/history/graph cleared — the app's original state) | **starts the metronome** on the current BPM (view unchanged) | **stops the metronome and returns to Tap/Auto**, with the metronome's last BPM as the **reference** for the next measurement |
+| **← (left)** | **Previous view** | switches to Metronome (metronome keeps playing, series untouched) | switches to Tap/Auto | switches to Tap/Auto — **metronome keeps playing** |
+| **→ (right)** | **Next view** | switches to Metronome | switches to Metronome | switches to Metronome |
+
+Navigation wraps (two views: ←/→ both land on the other one, like the
+swipe edges). The classic **auto → metronome handoff is untouched**:
+starting the metronome still preloads the current auto tempo when auto is
+listening (the ▶ button behaves the same way).
+
+The old mapping (← = reset, → = tap, ↑/↓ = ±1 BPM nudges) is gone.
+Fine-tune tempos with the on-screen − / + buttons or the number field —
+and rebind everything (including giving ±-style keys a new life) in
+**Settings → Keyboard & Pedals** below.
+
+### Keyboard & Pedals (Settings)
+
+**⚙ Settings → Keyboard & Pedals** lists every bindable action:
+
+- **Tap / Stop** and **Context action** — the two pedal actions above
+  (defaults: ↓ and ↑).
+- **Previous view** / **Next view** — ↑-style navigation (defaults: ← / →).
+- **Reset all**, **Full screen**, **Show / hide graph** — ship **unbound**
+  (voluntary extras; bind them when wanted: a third pedal, "K" for reset…).
+
+For each action: the **current key** is displayed; **Change** captures the
+next keypress (any key, **Esc cancels**); **Clear** removes the binding;
+**Reset keys** restores the default table. Everything applies on **Save**
+(Cancel drops staged edits) and persists in `localStorage`, survives
+reloads. Binding a key that another action already uses shows a clear
+**Replace?** warning first — one key never drives two actions.
+
+Keys are matched by **`KeyboardEvent.code`** (physical key), so pedal
+position and platform layout agree everywhere, and the state machine is
+the same code a future native Android/iOS shell will reuse for its own
+non-keyboard controllers.
 
 ### Tapping (Tap mode)
 
-| Action | Touch / mouse | Keyboard / pedal |
+| Action | Touch / mouse | Keyboard / pedal (default) |
 | --- | --- | --- |
-| Tap (register a beat) | Click/touch **anywhere in the big tap area** | **Right Arrow** (→) |
-| Reset everything (drops all series incl. the reference) | **Reset all** button (top left) | **Left Arrow** (←) |
+| Tap (register a beat) | Click/touch **anywhere in the big tap area** | **↓ ArrowDown** (right pedal) |
+| Reset everything (drops all series incl. the reference, plus auto graph points) | **Reset all** button (top left) | **↑ ArrowUp** (left pedal) — *also releases the mic*; bind the plain "Reset all" action for a reset that keeps auto running |
 
 There is intentionally **no confirmation** on reset — on stage, speed beats
 safety. Everything except Settings is transient anyway.
@@ -83,9 +121,10 @@ near-fullscreen view with scaled-up labels and bands. Close it with
 **✕ Close** or **Esc** (or a tap on the dark backdrop).
 
 Crucially for pedal users, the enlarged view does **not** take the keyboard
-away: `→` keeps tapping and `←` keeps resetting while it's open, and the
-graph keeps updating live as you tap. Interacting with the graph, its
-button or its close button never registers as a tempo tap.
+away: the bound **tap** key (↓ by default) keeps tapping and the **context
+action** key (↑ by default) keeps resetting while it's open, and the graph
+keeps updating live as you tap. Interacting with the graph, its button or
+its close button never registers as a tempo tap.
 
 ### Full screen (immersive) mode
 
@@ -121,20 +160,29 @@ menu item does the same via the web app manifest.
 
 ### Metronome mode
 
-Switch with the **Metronome** tab. The stage shows the beat indicator
-(4 dots — beat 1 red), a giant BPM number and the controls; the whole
-**upper stage area is a tap-to-set surface**, and the Right Arrow does the
-same:
+Switch with the **Metronome** tab (or ←/→ navigation, or a swipe). The
+stage shows the beat indicator (4 dots — beat 1 red), a giant BPM number
+and the controls; the whole **upper stage area is a tap-to-set surface**,
+and the **Tap / Stop** key (↓ by default) does the same:
 
 - **Tap a new tempo**: 2 taps load nothing; from the **3rd tap** the
   rolling-window estimate (same outlier-rejecting math as tap mode)
-  applies **live** — the beat re-schedules without stopping. Keep tapping
-  and it follows you; stop for 3 s and the roll resets (keep the tempo).
-- **Start/ Stop**: the ▶ button, or **Left Arrow** while stopped.
-- **Stop & back**: **Left Arrow** while playing stops and returns to Tap
-  mode with the metronome BPM as the new reference (see *Modes* above).
-- **Fine tune**: −/+ buttons (press and **hold** to auto-repeat), the
-  number input, or **Up/Down Arrow** (±1). Range **30–200 BPM**.
+  applies — **live while playing** (the beat re-schedules without
+  stopping) or as the suggested tempo while stopped. Stop tapping for
+  3 s and the roll resets. While playing, the **first ↓ press instead
+  stops the metronome and starts a new tap series** with that press as
+  tap 1 — the pedal flow: stop, tap the new tempo, ↑ starts the click
+  on it.
+- **Start / Stop**: the ▶ button, or **Context action** (↑ by default)
+  while stopped.
+- **Stop & back**: **Context action** (↑ by default) while playing stops
+  and returns to Tap mode with the metronome BPM as the new reference
+  (see *Modes* above). Key navigation (← / →) instead **keeps the
+  metronome playing** — it only flips the view.
+- **Fine tune**: −/+ buttons (press and **hold** to auto-repeat) or the
+  number input. Range **30–200 BPM**. (Keyboard ±1 nudging is gone by
+  default — the arrows are the pedals now; rebind spare keys in Settings
+  if you want them back on the keyboard.)
 - **Volume & Mute**: slider + mute toggle below the tempo controls; the
   setting persists. Muted = visual beat only.
 
@@ -173,12 +221,16 @@ can see it.
   even when no candidate matches them. Example: the analysis hears 120 but
   you tap around 60 → the app shows **60** with a discreet blue **“½ via
   tap”** chip. Without fresh taps the library's own value is shown.
-- **Into the metronome**: starting the click (**Left Arrow** while
+- **Into the metronome**: starting the click (**Context action** ↑ while
   stopped, or the ▶ button) in Metronome mode preloads it with the
   current auto tempo, rounded exactly like a tap tempo. With no auto
   value the old behavior applies unchanged (tap reference / last saved /
-  120). If the metronome is already playing, Left Arrow behaves exactly
-  as before (stop → back to Tap mode).
+  120). If the metronome is already playing, the context action behaves
+  exactly as before (stop → back to Tap mode).
+- **Reset also releases the mic**: the Tap/Auto context action (↑ by
+  default) is a full reset — it stops auto **and** releases the
+  microphone. The plain "Reset all" action (unbound by default) resets
+  tapping without touching the mic.
 - **The metronome pauses auto**: any metronome start stops auto and
   drops the mic. Stopping the metronome does **not** restart auto —
   press Auto again yourself.
@@ -205,34 +257,46 @@ press, mic never played back through the speakers. All isolation lives in
 `locked`, `status`, `error` events), so the rest of the app never sees
 the library — and a native engine can replace it later per-platform.
 
-### With an AirTurn pedal
+### With an AirTurn pedal (or any BT keyboard)
 
-The app listens for plain **arrow keys**, which is how Bluetooth pedals like
-the [AirTurn BT-500 / Duo 500](https://www.airturn.com/) present themselves
+The app listens for plain **arrow keys** (via `KeyboardEvent.code`), which
+is how Bluetooth pedals like the
+[AirTurn BT-500 / Duo 500](https://www.airturn.com/) present themselves
 as a keyboard:
 
 1. Pair the pedal with your phone/tablet.
-2. Set it to the **mode that sends Right/Left arrow keys** — switch modes by
-   holding the Mode button until the LED blinks that many times (check the
-   pedal's mode chart for the mapping of your model/firmware).
-3. Then: **right pedal taps, left pedal resets/starts — see the per-mode
-   table above.**
+2. Set it to the **mode that sends Up/Down arrow keys** (check the
+   pedal's mode chart for the mapping of your model/firmware — the
+   default table below expects **Down = right pedal, Up = left pedal**;
+   a Right/Left-arrow pedal works too after rebinding in Settings).
+3. Then: **right pedal (↓) taps or stops, left pedal (↑) resets/starts/
+   returns, ←/→ switch views — see the table above.**
+
+The **two-pedal rehearsal loop without touching the screen**: metronome
+clicking at 120 → press ↓ (stops, that press starts a new series) → keep
+tapping ↓ on the beat → e.g. 128 BPM shows → press ↑ → the metronome
+clicks at 128.
 
 Tips:
 
-- Hold the pedal down: the OS auto-repeat is deliberately ignored for TAP
-  actions (one press = exactly one tap) in **both** modes; in Metronome
-  mode Up/Down deliberately *use* auto-repeat for ±1 BPM nudges.
+- Hold the pedal down: the OS auto-repeat is deliberately ignored for
+  **every** bound action (one press = exactly one action), all modes.
+- Customized bindings live in **Settings → Keyboard & Pedals** (see
+  above) and survive reloads; **Reset keys** restores the table.
 - The app holds a **screen wake lock** while open (silently skipped on
   browsers that don't support it), so the iPad won't sleep mid-song —
   metronome included.
-- Modes can only be switched from the header: in immersive full-screen,
-  tap the ⛶ Exit chip first.
+- Modes can be switched from the header **or by key navigation**; in
+  immersive full-screen, key navigation still works, and the ⛶ Exit chip
+  brings the chrome back.
 
 ### Settings (⚙ top right)
 
 - **Green / yellow thresholds** in ± BPM
 - **Series timeout** in seconds of silence before a series locks
+- **Keyboard & Pedals** — rebindable actions (defaults: ↓ tap/stop,
+  ↑ context action, ← / → views; see the section above). Applies on
+  **Save**; stored under its own versioned `localStorage` key.
 
 Settings persist in `localStorage`. **Series are never persisted** — a fresh
 session starts with an empty history.

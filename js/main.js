@@ -19,8 +19,17 @@
  */
 
 import { createTempoEngine } from './tempo.js';
-import { loadSettings, saveSettings, parseSettings, DEFAULT_SETTINGS } from './settings.js';
-import { loadMetronomeSettings, saveMetronomeSettings } from './settings.js';
+import {
+  loadSettings,
+  saveSettings,
+  parseSettings,
+  DEFAULT_SETTINGS,
+  loadMetronomeSettings,
+  saveMetronomeSettings,
+  loadKeysSettings,
+  saveKeysSettings,
+  keyActionOrder,
+} from './settings.js';
 import { initUi } from './ui.js';
 import { createWakeLock } from './wakelock.js';
 import { createMetronome } from './metronome.js';
@@ -33,6 +42,13 @@ import {
   freshTapBpm,
 } from './mode.js';
 import { createVisual } from './visuals.js';
+import {
+  DEFAULT_KEYS,
+  KEY_VIEWS,
+  createKeyRouter,
+  formatCode,
+  functionBoundTo,
+} from './keys.js';
 
 const settings = loadSettings();
 const engine = createTempoEngine(settings);
@@ -152,6 +168,13 @@ const els = {
   autoChip: document.getElementById('auto-chip'),
   autoVia: document.getElementById('auto-via'),
   autoIosNote: document.getElementById('auto-ios-note'),
+  keyRows: document.getElementById('key-rows'),
+  keysHint: document.getElementById('keys-hint'),
+  keysConflict: document.getElementById('keys-conflict'),
+  keysConflictText: document.getElementById('keys-conflict-text'),
+  keysConflictReplace: document.getElementById('keys-conflict-replace'),
+  keysConflictCancel: document.getElementById('keys-conflict-cancel'),
+  keysDefaults: document.getElementById('keys-defaults'),
 };
 
 // Latest engine snapshot, kept for redraws that happen without a
@@ -200,30 +223,36 @@ function handleReset() {
 }
 
 /* ---------- Mode switching & handoff ----------
-   Both handoffs below are the SPEC's semantics (see README):
+   Ordinary switches (tabs, swipes, the stop-and-return action) run the
+   SPEC's handoffs:
    - Tap → Metronome: prefer the measured reference BPM; else the last
      persisted metronome tempo; else 120.
    - Metronome → Tap: series are reset and the metronome BPM becomes the
      reference (series 1), so new measured taps are deviations vs it.
-   Play state never survives a switch: it belongs to one mode only. */
+     Play state never survives an ordinary switch.
+   KEY/UI navigation (prev/next view) passes navigation: true: it ONLY
+   flips the view — play state, series and the metronome BPM stay exactly
+   as they are (spec: navigating must never start or stop the metronome). */
 
-function setMode(next) {
+function setMode(next, { navigation = false } = {}) {
   if (next === currentMode) return;
 
   // Bail out of any open overlay first — #history (its host) may vanish.
   if (els.graphDialog.open) els.graphDialog.close();
 
-  if (next === 'metronome') {
-    metronome.setBpm(metronomeBpmOnSwitch({
-      referenceBpm: engine.getState().referenceBpm,
-      savedBpm: metroSettings.bpm,
-    }));
-    metroRoll.reset();
-  } else {
-    if (metronome.isPlaying()) stopMetronome(); // playing → stop silently
-    engine.reset();
-    engine.setReference(metronome.getBpm());
-    metroRoll.reset();
+  if (!navigation) {
+    if (next === 'metronome') {
+      metronome.setBpm(metronomeBpmOnSwitch({
+        referenceBpm: engine.getState().referenceBpm,
+        savedBpm: metroSettings.bpm,
+      }));
+      metroRoll.reset();
+    } else {
+      if (metronome.isPlaying()) stopMetronome(); // playing → stop silently
+      engine.reset();
+      engine.setReference(metronome.getBpm());
+      metroRoll.reset();
+    }
   }
 
   currentMode = next;
@@ -234,7 +263,7 @@ function setMode(next) {
   els.modeTabMetronome.setAttribute('aria-pressed', String(next === 'metronome'));
 
   if (next === 'tap') {
-    renderAll(); // shows "Reference locked: <bpm> BPM" from the handoff
+    renderAll(); // shows "Reference locked: <bpm> BPM" after the handoff
   } else {
     updateMetroBpmDisplay();
   }
@@ -344,11 +373,21 @@ function metroAdjust(delta) {
   applyMetroBpm(clampBpm(metronome.getBpm() + delta));
 }
 
-/** Tap on the metronome stage (or Right Arrow): sets the tempo live. */
+/** Tap on the metronome stage: sets the tempo live. */
 async function metroTempoTap(now) {
   // Warms up the AudioContext inside this gesture so the first ▶ press
   // needs no extra unlock round-trip on iOS.
   await metronome.ensureAudio();
+  registerMetroTap(now);
+}
+
+/**
+ * One tap into the metronome tap-to-set roll (the SAME computeBpm window
+ * as Tap mode): applies from the 3rd tap, expires after 3 s of silence.
+ * Split from metroTempoTap so the stop-and-re-tap pedal flow can feed the
+ * stop-press in as a tap without an unneeded audio unlock round-trip.
+ */
+function registerMetroTap(now) {
   metroRoll.tap(now);
   const bpm = metroRoll.getBpm(); // null until the 3rd tap (spec)
   if (bpm != null) applyMetroBpm(bpm);
@@ -418,12 +457,7 @@ async function startMetronome() {
   // — the click would dominate the analysis, and the mic must be off
   // while the metronome plays. No auto value → nothing changes here.
   const autoNow = autoEngine.isRunning() ? currentAutoDisplay(nowMs()) : null;
-  if (autoEngine.isRunning()) {
-    autoEngine.stop();
-    autoUi.status = 'off';
-    autoPulseUntil = 0;
-    updateAutoUi();
-  }
+  if (autoEngine.isRunning()) stopAutoEngine();
   if (autoNow != null) {
     applyMetroBpm(clampBpm(autoNow.bpm)); // same rounding as a tap tempo
   }
@@ -559,10 +593,7 @@ async function toggleAuto() {
   els.autoToggle.blur(); // pedal arrows must never land on a focused button
   if (autoEngine.isStarting()) return; // a start is in flight — wait it out
   if (autoEngine.isRunning()) {
-    autoEngine.stop();
-    autoUi.status = 'off';
-    autoUi.hint = null;
-    autoPulseUntil = 0;
+    stopAutoEngine();
   } else {
     // A fresh run starts with fresh data — points, hints and any stale
     // reading from the previous run (series never persist either).
@@ -578,6 +609,20 @@ async function toggleAuto() {
   }
   updateAutoUi();
   renderAll();
+}
+
+/**
+ * Stop auto and release the mic — one shared path for the Auto toggle,
+ * the metronome start and the Tap/Auto context action (spec: Reset all
+ * must drop the microphone too). The last-run graph points stay visible
+ * until the next start or Reset all clears them.
+ */
+function stopAutoEngine() {
+  autoEngine.stop();
+  autoUi.status = 'off';
+  autoUi.hint = null;
+  autoPulseUntil = 0;
+  updateAutoUi();
 }
 
 /** Recompute the shown auto value + graph live point, then repaint. */
@@ -637,13 +682,94 @@ els.modeTabMetronome.addEventListener('click', () => {
   els.modeTabMetronome.blur();
 });
 
-/* ---------- Input: keyboard (incl. AirTurn pedal = arrow keys) ---------- */
+/* ---------- Keyboard & pedal actions ----------
+   The mapping (which event.code runs which action) lives in js/keys.js
+   and the user's bindings in a versioned settings key; THIS side only
+   wires the seven actions once and dispatches what the router consumes.
+   Two BT pedals present themselves as plain arrow keys, so: ↓ = tap /
+   stop (right pedal), ↑ = context action (left pedal), ←/→ navigate the
+   two views. Navigation deliberately never starts or stops the metronome
+   (spec) — setMode(..., { navigation: true }) flips the view only. */
+
+/** Reset all (UI button / resetAll binding). Mic is untouched here. */
+function keyResetAll() {
+  handleReset();
+}
+
+/**
+ * The Tap/Auto "context action": fold everything back to the app's
+ * original state — Reset all (series, history, auto graph points), stop
+ * auto and RELEASE the mic, and stop a metronome that key-navigation
+ * may have left playing in the background. Metronome BPM persists, as
+ * always.
+ */
+function tapViewContextAction() {
+  stopAutoEngine();
+  if (metronome.isPlaying()) stopMetronome();
+  handleReset(); // renders everything (series, list, graphs, auto bar)
+}
+
+/** Tap / Stop (↓): the context-aware right-pedal action. */
+function keyTapStop(event) {
+  const now = event != null ? eventClockMs(event) : nowMs();
+  if (currentMode === 'metronome') {
+    if (metronome.isPlaying()) {
+      // STOP + this same press becomes tap #1 of a NEW series (spec):
+      // the next presses keep building the series, the metronome stays
+      // stopped until the user explicitly asks for it.
+      stopMetronome();
+      metroRoll.reset();
+      registerMetroTap(now);
+      return;
+    }
+    registerMetroTap(now); // stopped: tap-to-set, from the 3rd tap
+    return;
+  }
+  handleTap(now); // Tap/Auto view: plain tap, existing series logic
+}
+
+/** Context action (↑): reset | start | stop-and-return, per view/state. */
+function keyContextAction() {
+  if (currentMode === 'metronome') {
+    // Playing → stop & return to Tap/Auto with the metronome BPM as the
+    // reference (existing metroLeftAction semantics). Stopped → start.
+    metroLeftAction();
+    return;
+  }
+  tapViewContextAction();
+}
+
+/** Two-view pager, wrapping — prev/next mirror the swipe navigation. */
+function navigate(step) {
+  const idx = KEY_VIEWS.indexOf(currentMode);
+  if (idx === -1) return;
+  const next = KEY_VIEWS[(idx + step + KEY_VIEWS.length) % KEY_VIEWS.length];
+  setMode(next, { navigation: true });
+}
+
+/** Show/hide graph (voluntary): toggles the enlarged graph dialog. */
+function keyGraphToggle() {
+  if (els.graphDialog.open) els.graphDialog.close();
+  else openGraph();
+}
+
+const keyRouter = createKeyRouter();
+keyRouter.on('tapStop', (event) => keyTapStop(event));
+keyRouter.on('contextAction', () => keyContextAction());
+keyRouter.on('prevView', () => navigate(-1));
+keyRouter.on('nextView', () => navigate(1));
+keyRouter.on('resetAll', keyResetAll);
+keyRouter.on('fullscreen', () => toggleImmersive());
+keyRouter.on('graphToggle', keyGraphToggle);
+keyRouter.setMapping(loadKeysSettings());
+
+/* ---------- Input: keyboard (incl. Bluetooth pedals) ---------- */
 
 /**
  * True when the key should be ignored because it is meant for a form
- * control (e.g. arrows inside number inputs must not tap). The enlarged-
+ * control (e.g. arrows inside number inputs must not act). The enlarged-
  * graph dialog is NOT treated this way: its focus delegate is the dialog
- * element itself, so pedal arrows keep working there.
+ * element itself, so bound pedal keys keep working there.
  */
 function isFormTarget(event) {
   const el = event.target;
@@ -651,7 +777,12 @@ function isFormTarget(event) {
 }
 
 document.addEventListener('keydown', (event) => {
-  if (els.settingsDialog.open) return; // settings owns the keyboard
+  // Key learning (inside Settings) swallows the key: it is captured for
+  // assignment and must NOT also run its old binding.
+  if (els.settingsDialog.open) {
+    if (keyLearning) handleKeyLearning(event);
+    return; // settings owns every other key (arrows adjust its inputs)
+  }
   if (isFormTarget(event)) return;
 
   if (event.code === 'Escape') {
@@ -659,34 +790,10 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
-  if (currentMode === 'metronome') {
-    // Per-mode pedal mapping (README table). ArrowRight/Left guard
-    // against auto-repeat; Up/Down DELIBERATELY allow it — holding
-    // nudges the tempo in steps, which players expect.
-    if (event.code === 'ArrowRight') {
-      event.preventDefault();
-      metroTempoTap(eventClockMs(event));
-    } else if (event.code === 'ArrowLeft') {
-      event.preventDefault();
-      metroLeftAction();
-    } else if (event.code === 'ArrowUp') {
-      event.preventDefault();
-      metroAdjust(1);
-    } else if (event.code === 'ArrowDown') {
-      event.preventDefault();
-      metroAdjust(-1);
-    }
-    return;
-  }
-
-  // Tap mode: holding a key/pedal must machine-gun taps — ignore repeats.
-  if (event.repeat) return;
-  if (event.code === 'ArrowRight') {
-    event.preventDefault(); // stop the page from scrolling horizontally
-    handleTap(eventClockMs(event));
-  } else if (event.code === 'ArrowLeft') {
+  const actionId = keyRouter.handleKeydown(event);
+  if (actionId != null) {
+    // A bound key always stops browser defaults (no page scroll etc.).
     event.preventDefault();
-    handleReset();
   }
 });
 
@@ -814,6 +921,12 @@ function openSettings() {
   els.yellow.value = String(settings.yellowThreshold);
   // Stored in ms, shown in seconds: it is "3 seconds" to a musician.
   els.timeout.value = String(settings.timeoutMs / 1000);
+  // Keys are STAGED: edits apply on Save, Cancel drops them — the same
+  // contract the tempo/timeout fields already have.
+  stagedKeys = { ...keyRouter.getMapping() };
+  cancelKeyLearning();
+  hideKeyConflict();
+  renderKeyRows();
   els.settingsDialog.showModal();
 }
 
@@ -830,6 +943,9 @@ function saveFromInputsAndClose() {
   settings.timeoutMs = next.timeoutMs;
   saveSettings(settings);
   engine.applySettings(settings);
+  // Commit the staged key bindings: live router + localStorage together.
+  keyRouter.setMapping(stagedKeys);
+  saveKeysSettings(stagedKeys);
   renderAll();
   els.settingsDialog.close();
 }
@@ -853,6 +969,162 @@ els.defaults.addEventListener('click', () => {
   els.green.value = String(DEFAULT_SETTINGS.greenThreshold);
   els.yellow.value = String(DEFAULT_SETTINGS.yellowThreshold);
   els.timeout.value = String(DEFAULT_SETTINGS.timeoutMs / 1000);
+});
+
+/* ---------- Keyboard & Pedals settings ----------
+   Rows are staged copies of the live mapping (applied on Save). Learning
+   captures the NEXT keydown; a key already used by another action does
+   NOT bind silently — a conflict prompt asks before replacing it, so one
+   key can never accidentally drive two actions. */
+
+let stagedKeys = { ...DEFAULT_KEYS };
+/** Learning state: { actionId } while waiting for the next keypress. */
+let keyLearning = null;
+/** Conflict state: { code, actionId, existingActionId } awaiting Replace/Cancel. */
+let keyConflict = null;
+
+const KEY_HINT_DEFAULT = '“Change” captures your next keypress (Esc cancels).';
+
+function renderKeyRows() {
+  els.keyRows.replaceChildren();
+  for (const action of keyActionOrder) {
+    const row = document.createElement('div');
+    row.className = 'key-row';
+
+    const label = document.createElement('span');
+    label.className = 'key-label';
+    label.textContent = action.label;
+    if (action.optional) {
+      const tag = document.createElement('small');
+      tag.className = 'key-unbound';
+      tag.textContent = ' (optional)';
+      label.appendChild(tag);
+    }
+
+    const value = document.createElement('span');
+    value.className = 'key-value';
+    const code = stagedKeys[action.id];
+    value.textContent = formatCode(code);
+    if (!code) value.classList.add('key-unbound');
+    if (keyLearning?.actionId === action.id) {
+      value.classList.add('learning');
+      value.textContent = 'Press a key…';
+    }
+
+    const change = document.createElement('button');
+    change.type = 'button';
+    change.className = 'btn btn-small key-change';
+    change.textContent = 'Change';
+    change.addEventListener('click', () => {
+      change.blur(); // never let a focused button swallow the capture
+      startKeyLearning(action.id);
+    });
+
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'btn btn-small key-clear';
+    clear.textContent = 'Clear';
+    clear.disabled = !code;
+    clear.addEventListener('click', () => {
+      if (keyLearning?.actionId === action.id) cancelKeyLearning();
+      stagedKeys[action.id] = null;
+      hideKeyConflict();
+      renderKeyRows();
+    });
+
+    row.append(label, value, change, clear);
+    els.keyRows.appendChild(row);
+  }
+  // The learning state always wins the hint line so the user knows why
+  // "nothing happens" while a keypress is being swallowed.
+  els.keysHint.textContent = keyLearning
+    ? 'Press any key for “' + keyActionOrder.find((a) => a.id === keyLearning.actionId)?.label + '” — Esc cancels.'
+    : KEY_HINT_DEFAULT;
+}
+
+function startKeyLearning(actionId) {
+  hideKeyConflict();
+  keyLearning = { actionId };
+  renderKeyRows();
+}
+
+function cancelKeyLearning() {
+  keyLearning = null;
+  renderKeyRows();
+}
+
+function hideKeyConflict() {
+  keyConflict = null;
+  els.keysConflict.hidden = true;
+  els.keysConflictText.textContent = '';
+}
+
+function showKeyConflict(code, actionId, existingActionId) {
+  keyConflict = { code, actionId, existingActionId };
+  const existingLabel = keyActionOrder.find((a) => a.id === existingActionId)?.label;
+  const newLabel = keyActionOrder.find((a) => a.id === actionId)?.label;
+  els.keysConflictText.textContent =
+    `⚠ ${code} is already used by “${existingLabel}”. Give it to “${newLabel}” instead? “${existingLabel}” becomes unbound.`;
+  els.keysConflict.hidden = false;
+  renderKeyRows();
+}
+
+/**
+ * Capture the key for a learning assignment. Runs from the document
+ * keydown listener ONLY while the settings dialog is open and learning is
+ * active — the key is swallowed here and must never execute its old
+ * binding (per spec).
+ */
+function handleKeyLearning(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const { actionId } = keyLearning;
+  if (event.code === 'Escape') {
+    // Esc cancels learning; it is never a usable binding (it owns dialogs).
+    cancelKeyLearning();
+    return;
+  }
+  if (!event.code) return; // some virtual keyboards send codeless events
+  const existing = functionBoundTo(stagedKeys, event.code);
+  if (existing && existing !== actionId) {
+    showKeyConflict(event.code, actionId, existing);
+    return; // no silent overwrite: the user decides
+  }
+  stagedKeys[actionId] = event.code;
+  keyLearning = null;
+  hideKeyConflict();
+  renderKeyRows();
+}
+
+els.keysConflictReplace.addEventListener('click', () => {
+  els.keysConflictReplace.blur(); // keys must never land on a focused button
+  if (!keyConflict) return;
+  // Replace: the old action's binding is removed, nothing double-fires.
+  stagedKeys[keyConflict.existingActionId] = null;
+  stagedKeys[keyConflict.actionId] = keyConflict.code;
+  keyLearning = null;
+  hideKeyConflict();
+  renderKeyRows();
+});
+
+els.keysConflictCancel.addEventListener('click', () => {
+  els.keysConflictCancel.blur();
+  hideKeyConflict();
+  renderKeyRows();
+});
+
+els.keysDefaults.addEventListener('click', () => {
+  cancelKeyLearning();
+  hideKeyConflict();
+  stagedKeys = { ...DEFAULT_KEYS };
+  renderKeyRows();
+});
+
+// Leaving the dialog any other way (Cancel button, Esc, backdrop) drops
+// the staged edits — nothing was persisted, so nothing must stick.
+els.settingsDialog.addEventListener('close', () => {
+  cancelKeyLearning();
+  hideKeyConflict();
 });
 
 /* ---------- Immersive (full-screen) mode ----------

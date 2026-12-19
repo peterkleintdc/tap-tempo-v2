@@ -59,18 +59,20 @@
 
   <!-- The tap zone is the app: huge on purpose, for fingers on stage and
        for pedal users who tap without looking. Click / touch / pen all
-       arrive as one pointerdown; the Right Arrow pedal key works too. -->
-  <main id="tap-zone" aria-label="Tap area: tap by clicking or touching here, or press the right arrow key">
+       arrive as one pointerdown; the bound tap key (↓ by default) works
+       too. -->
+  <main id="tap-zone" aria-label="Tap area: tap by clicking or touching here, or press your tap key (ArrowDown by default)">
+
     <div id="status" class="status">Tap to start</div>
     <div id="reference" class="reference"></div>
     <div id="arrow" class="arrow" hidden></div>
     <div id="bpm" class="bpm">—</div>
-    <div id="deviation" class="deviation">Tap here or press → (right pedal)</div>
+    <div id="deviation" class="deviation">Tap here or press ↓ (right pedal)</div>
   </main>
 
   <!-- Metronome stage: occupies the same grid area as the tap zone while
        body.mode-metronome is set. The UPPER flexible part (#metro-tapfield)
-       is the "tap to set tempo" surface (pedal Right Arrow does the same);
+       is the "tap to set tempo" surface (the bound tap key does the same);
        the bottom controls block must never register tempo taps, which is
        why the two are separate elements.
        No <dialog> here → the dialog:not([open]) guard doesn't apply. -->
@@ -130,13 +132,13 @@
   <!-- Enlarged graph. A modal <dialog>, not the Fullscreen API: iPhone
        Safari has no element fullscreen, and a dialog gives backdrop +
        Escape handling everywhere. Focus is held on the dialog element (not
-       the ✕ button) so the pedal's Right/Left arrows KEEP tapping and
-       resetting while the graph is open — and the graph keeps updating. -->
+       the ✕ button) so the bound pedal keys KEEP tapping / resetting while
+       the graph is open — and the graph keeps updating. -->
   <dialog id="graph-dialog" class="graph-dialog" tabindex="-1" aria-label="Enlarged graph of BPM per series">
     <button id="graph-close" class="btn graph-close" type="button">✕ Close</button>
     <canvas id="graph-large" class="graph-large"
             aria-label="Enlarged BPM graph with reference line and tolerance bands"></canvas>
-    <p class="graph-hint">→ tap &nbsp;·&nbsp; ← reset &nbsp;·&nbsp; ✕ or Esc closes</p>
+    <p class="graph-hint">↓ tap &nbsp;·&nbsp; ↑ reset / context action &nbsp;·&nbsp; ✕ or Esc closes</p>
   </dialog>
 
   <!-- Settings is a modal <dialog>: Safari 15.4+ baseline. While open it
@@ -154,6 +156,31 @@
       <label for="setting-timeout">Series timeout (seconds of silence)
         <input id="setting-timeout" type="number" inputmode="decimal" min="0.5" max="60" step="0.1" required />
       </label>
+
+      <!-- Keyboard & Pedals: remappable actions (Bluetooth pedals send
+           regular key events). Staged in the dialog; persisted on Save. -->
+      <fieldset class="keys-section" id="keys-section">
+        <legend id="keys-title">Keyboard &amp; Pedals</legend>
+        <p class="keys-hint" id="keys-hint">“Change” captures your next keypress (Esc cancels).
+          Tap / Stop taps a tempo — or stops a playing metronome and starts a new
+          tap series. Context action resets &amp; releases the mic in Tap/Auto,
+          starts the metronome when stopped, or stops it and returns to Tap/Auto
+          while playing. The last three actions ship unbound — press Change to
+          give them a key.</p>
+        <div id="key-rows"></div>
+        <div class="keys-conflict" id="keys-conflict" role="alert" hidden>
+          <p id="keys-conflict-text"></p>
+          <div class="dialog-actions">
+            <button type="button" id="keys-conflict-replace" class="btn btn-primary btn-small">Replace</button>
+            <button type="button" id="keys-conflict-cancel" class="btn btn-small">Cancel</button>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="keys-defaults" class="btn btn-small">Reset keys</button>
+          <span class="dialog-spacer"></span>
+        </div>
+      </fieldset>
+
       <div class="dialog-actions">
         <button type="button" id="settings-defaults" class="btn">Defaults</button>
         <span class="dialog-spacer"></span>

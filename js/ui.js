@@ -110,7 +110,7 @@ export function initUi() {
 
     if (state.phase === 'idle') {
       statusText = 'Tap to start';
-      deviationText = 'Tap here or press → (right pedal)';
+      deviationText = 'Tap here or press ↓ (right pedal)';
     } else if (state.phase === 'tapping') {
       statusText = `Tapping — series ${state.series.length + 1}`;
       deviationText =

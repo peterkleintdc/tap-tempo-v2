@@ -470,6 +470,12 @@ body {
   border-radius: 14px;
   padding: 20px;
   width: min(92vw, 420px);
+  /* The Keyboard & Pedals section grew the panel: keep the dialog inside
+     the viewport and scroll INSIDE it (safe on the app's Safari 15.4+). */
+  max-height: max(86vh, 300px);
+  max-height: max(86dvh, 300px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* CRITICAL: the UA stylesheet hides closed dialogs via
@@ -528,6 +534,99 @@ dialog::backdrop {
 
 .dialog-spacer {
   flex: 1;
+}
+
+/* ---------- Keyboard & Pedals (settings) ----------
+   One row per action: label, current key, Change + Clear. Rows are built
+   in main.js (createElement only, no innerHTML). While learning, the
+   dialog captures the next keydown without executing any action. */
+
+.keys-section {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin: 14px 0 0;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.keys-section legend,
+#keys-title {
+  padding: 0 6px;
+  font-size: clamp(13px, 2vmin, 16px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.keys-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(11px, 1.8vmin, 13px);
+  line-height: 1.4;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.key-label {
+  flex: 1 1 auto;
+  font-size: clamp(13px, 2vmin, 15px);
+}
+
+.key-value {
+  min-width: 9ch;
+  text-align: center;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(12px, 1.9vmin, 14px);
+}
+
+.key-value.learning {
+  border-color: var(--green);
+  color: var(--green);
+  animation: key-pulse 1s ease-in-out infinite;
+}
+
+@keyframes key-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .key-value.learning {
+    animation: none;
+  }
+}
+
+.key-unbound {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.keys-conflict p {
+  margin: 6px 0;
+  color: var(--yellow);
+  font-size: clamp(12px, 1.9vmin, 14px);
+}
+
+.keys-conflict .dialog-actions {
+  margin-top: 6px;
+}
+
+/* Learning + conflict buttons need to be visible over any state. */
+#keys-conflict-replace,
+#keys-conflict-cancel,
+.key-change,
+.key-clear {
+  padding: 6px 10px;
+  font-size: clamp(12px, 1.9vmin, 14px);
 }
 
 /* ---------- Metronome mode ----------

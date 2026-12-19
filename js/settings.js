@@ -10,6 +10,8 @@
  * so old (incompatible) stored data is ignored instead of half-parsed.
  */
 
+import { DEFAULT_KEYS, KEY_FUNCTIONS, normalizeKeys } from './keys.js';
+
 const STORAGE_KEY = 'tap-tempo-v2:settings:v1';
 
 export const DEFAULT_SETTINGS = {
@@ -135,3 +137,49 @@ export function saveMetronomeSettings(settings) {
     /* ignore */
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * Keyboard & pedal bindings — deliberately a THIRD versioned key, per
+ * the same conventions as the other settings groups: untrusted input,
+ * strict sanitizing, silent failures on blocked storage. The mapping
+ * data itself (action ids, codes, defaults) lives in js/keys.js so a
+ * native app shell can reuse it; only THIS module touches storage.
+ * ------------------------------------------------------------------ */
+
+const KEYS_STORAGE_KEY = 'tap-tempo-v2:keys:v1';
+
+/**
+ * Validate/sanitize unknown data into a key mapping (pure, tested).
+ * Wraps keys.js normalizeKeys — kept here so the settings layer stays
+ * the single parse/load/save surface, exactly like the other groups.
+ */
+export function parseKeysSettings(raw) {
+  return normalizeKeys(raw);
+}
+
+/** Same fail-silent strategy as loadSettings() (private mode, corrupt JSON). */
+export function loadKeysSettings() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEYS_STORAGE_KEY) ?? 'null');
+    return parseKeysSettings(raw);
+  } catch {
+    return { ...DEFAULT_KEYS };
+  }
+}
+
+/** Persist key bindings. Fails silently when storage is unavailable. */
+export function saveKeysSettings(mapping) {
+  try {
+    localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(normalizeKeys(mapping)));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** The Settings dialog shows actions in this stable order. */
+export const keyActionOrder = KEY_FUNCTIONS.map((fn) => ({
+  id: fn.id,
+  label: fn.label,
+  optional: fn.optional === true,
+}));
+
